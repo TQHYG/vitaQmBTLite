@@ -35,11 +35,13 @@ https://github.com/TQHYG/vitaQmBTLite/releases/latest
 
 Upload the three files to your PS Vita:
 
-| File                | Vita Folder |
-| ------------------- | ----------- |
-| vitaQmBTLite.skprx  | `ur0:tai/`  |
-| vitaQmBTLite.suprx  | `ur0:tai/`  |
-| vitaQmBTLite.rco    | `ur0:tai/`  |
+| File                | Vita Folder                  |
+| ------------------- | ---------------------------- |
+| vitaQmBTLite.skprx  | `ur0:tai/`                   |
+| vitaQmBTLite.suprx  | `ur0:tai/`                   |
+| vitaQmBTLite.rco    | `ur0:data/vitaQmBTLite/`     |
+
+(The plugin also accepts the `.rco` in `ur0:tai/`, which is where 2.0.4 and older expected it.)
 
 Then add this to your taiHEN config file (typically `ur0:tai/config.txt`):
 
@@ -80,7 +82,7 @@ can be bisected on hardware by pointing the config line at one of them:
 | `vitaQmBTLite_diag.suprx`   | only the SceShell read-only diagnostics                      |
 | `vitaQmBTLite_worker.suprx` | + the worker thread (module/appmgr polling, no PAF at all)   |
 | `vitaQmBTLite.suprx`        | + the Quick Menu row, appended at the end of the menu        |
-| `vitaQmBTLite_reorder.suprx`| + relinks the row in front of the brightness slidebar        |
+| `vitaQmBTLite_reorder.suprx`| + moves the row in front of the brightness slidebar (PAF SetBehind) |
 
 `vitaQmBTLite.skprx` and `vitaQmBTLite.rco` are the same for all variants.
 

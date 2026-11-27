@@ -115,6 +115,21 @@ static void emit(VqmbtEventId id, unsigned int arg0, unsigned int arg1, unsigned
  * @return Number of candidates.
  */
 static int build_candidates(void) {
+    // Refuse to plan anything while bluetooth is off: ksceBtStartConnect() would fail anyway.
+    if (!kvqmbt_bluetooth_state()) {
+        LOG_INFO("Bluetooth is off, nothing to plan");
+        lock();
+        status.total = 0;
+        status.done = 0;
+        status.connected = 0;
+        status.failed = 0;
+        status.skipped = 0;
+        status.cur_mac0 = 0;
+        status.cur_mac1 = 0;
+        unlock();
+        return 0;
+    }
+
     VqmbtDeviceInfo devices[VQMBT_MAX_DEVICES];
     int count = kvqmbt_internal_scan(devices, VQMBT_MAX_DEVICES);
     if (count < 0) {
@@ -189,6 +204,12 @@ static void attempt_device(const CqDevice* device) {
     while (true) {
         if (cancel_requested) {
             LOG_INFO("Queue cancelled while connecting");
+            result = CQ_ATTEMPT_NONE;
+            break;
+        }
+        if (!kvqmbt_bluetooth_state()) {
+            LOG_INFO("Bluetooth turned off, dropping the remaining devices");
+            cancel_requested = true;
             result = CQ_ATTEMPT_NONE;
             break;
         }

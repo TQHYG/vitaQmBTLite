@@ -7,6 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.0.5] - 2026-08-25
+
+### Fixed
+
+- The Quick Menu (and then the whole LiveArea) froze after toggling bluetooth a few times. The row
+  was repositioned by editing SceShell's child list by hand; that is gone. Sibling order is now set
+  with PAF's own `Widget::SetBehind()`, and the resulting index is logged so a wrong position shows up
+  in the log instead of on screen.
+- Per-frame cost dropped: while the row is alive only a single `FindChild` runs per frame. The impose
+  root walk happens only when the row must be (re)created, with a 120-frame retry cooldown, which
+  removes the repeated `TemplateOpen` storms seen in the logs.
+- The connect queue no longer runs while bluetooth is off (it used to spam
+  `ksceBtStartConnect failed 0x802F1503`), and it aborts the remaining devices if bluetooth is turned
+  off mid-run.
+
+### Changed
+
+- The action is now a plain right-aligned label instead of a custom `image_button`: the Quick Menu's
+  own rows are text on the panel, and a custom button material looked out of place. A system separator
+  line (`_common_texture_ruled_line`) is drawn at the bottom of the row, matching the built-in rows.
+- The resource package moved to `ur0:data/vitaQmBTLite/vitaQmBTLite.rco`; the plugin still falls back
+  to `ur0:tai/vitaQmBTLite.rco` so existing installs keep working.
+- Debug builds dump widget geometry (type, id, size, position, child count) for our row and for a
+  system row, so the layout can be corrected from a log.
+
 ## [2.0.4] - 2026-08-25
 
 ### Fixed

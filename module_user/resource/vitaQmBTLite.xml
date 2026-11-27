@@ -4,6 +4,9 @@
   slidebar. Native look comes from the system's `_common_*` textures/styles; only the small
   bluetooth glyph is ours.
 
+  Layout is deliberately text-heavy and material-free: the Quick Menu's own rows are plain text on
+  the panel, and wrapping our action in a custom button material looked out of place.
+
   Widget ids here must match the constants in src/quickmenu_row.cpp.
 -->
 <resource version="0.1" type="normal" id="vitaQmBTLite_ui">
@@ -15,32 +18,34 @@
                 <layout_hint size="835,64" pos="0,0"/>
 
                 <plane style="style_icon" id="vqmbt_icon">
-                    <layout_hint align="1,1" anchor="1,1" size="44,44" pos="16,0"/>
+                    <layout_hint align="1,1" anchor="1,1" size="44,44" pos="12,0"/>
                     <plane style="style_icon_image" id="vqmbt_icon_image">
-                        <layout_hint size="44,44"/>
+                        <layout_hint align="1,1" anchor="1,1" size="44,44" pos="0,0"/>
                     </plane>
                 </plane>
 
                 <text style="style_title" id="vqmbt_title">
-                    <layout_hint align="1,1" anchor="1,1" size="480,30" pos="70,13"/>
+                    <layout_hint align="1,1" anchor="1,1" size="420,32" pos="64,14"/>
                 </text>
 
                 <text style="style_status" id="vqmbt_status">
-                    <layout_hint align="1,1" anchor="1,1" size="480,24" pos="70,-15"/>
+                    <layout_hint align="1,1" anchor="1,1" size="420,24" pos="64,-16"/>
                 </text>
 
-                <image_button style="style_button" id="vqmbt_button">
-                    <layout_hint align="2,1" anchor="2,1" size="240,44" pos="-16,0"/>
-                    <text style="style_button_text" id="vqmbt_button_text">
-                        <layout_hint align="1,1" anchor="1,1" size="220,44" pos="0,0"/>
-                    </text>
-                </image_button>
+                <text style="style_action" id="vqmbt_button">
+                    <layout_hint align="2,1" anchor="2,1" size="240,48" pos="-8,0"/>
+                </text>
+
+                <plane style="_common_default_style_plane" texture="_common_texture_ruled_line"
+                       id="vqmbt_separator">
+                    <layout_hint align="1,1" anchor="1,1" size="835,2" pos="0,-31"/>
+                </plane>
             </plane>
         </template>
     </templatetable>
 
     <styletable>
-        <!-- Transparent container: the Quick Menu box supplies the background. -->
+        <!-- Transparent container: the Quick Menu panel supplies the background. -->
         <style_plane color="0,0,0,0" planeobj="row_obj" id="style_row">
             <planeobj id="row_obj"/>
         </style_plane>
@@ -49,28 +54,23 @@
             <planeobj id="icon_obj"/>
         </style_plane>
 
-        <style_plane color="0,0,0,0" planeobj="icon_image_obj" id="style_icon_image">
+        <style_plane color="1,1,1,1" planeobj="icon_image_obj" id="style_icon_image">
             <planeobj texture0="texture_bt" id="icon_image_obj"/>
         </style_plane>
 
         <style_text textobj="title_obj" id="style_title">
-            <textobj font_size="26" align_x="0" align_y="1" line_pitch="30" ellipsis="1" color="1,1,1,1" id="title_obj"/>
+            <textobj font_size="26" align_x="1" align_y="1" line_pitch="32" ellipsis="1" color="1,1,1,1"
+                     id="title_obj"/>
         </style_text>
 
         <style_text textobj="status_obj" id="style_status">
-            <textobj font_size="20" align_x="0" align_y="1" line_pitch="24" ellipsis="1" color="0.78,0.82,0.88,1"
+            <textobj font_size="20" align_x="1" align_y="1" line_pitch="24" ellipsis="1" color="0.75,0.79,0.86,1"
                      id="status_obj"/>
         </style_text>
 
-        <!-- Same material as the settings list rows, so the button matches the system buttons. -->
-        <style_image_button bg_obj="button_bg_obj" glow_obj="button_glow_obj" id="style_button">
-            <planeobj texture0="_common_texture_list_70px" color="1,1,1,0.28" id="button_bg_obj"/>
-            <planeobj texture0="_common_texture_list_glow_70px" blend="2" id="button_glow_obj"/>
-        </style_image_button>
-
-        <style_text textobj="button_text_obj" id="style_button_text">
-            <textobj font_size="22" align_x="1" align_y="1" line_pitch="28" ellipsis="1" color="1,1,1,1"
-                     id="button_text_obj"/>
+        <style_text textobj="action_obj" id="style_action">
+            <textobj font_size="24" align_x="2" align_y="1" line_pitch="28" ellipsis="1" color="1,1,1,1"
+                     id="action_obj"/>
         </style_text>
     </styletable>
 

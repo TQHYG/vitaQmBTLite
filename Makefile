@@ -35,9 +35,10 @@ deploy: $(DEBUG_TARGETS)
 ifndef PSVITA_IP
 	$(error PSVITA_IP is not set. Install https://github.com/devnoname120/vitacompanion on the Vita and set PSVITA_IP.")
 endif
+	lftp -p 1337 "$(PSVITA_IP)" -e "mkdir -f /ur0:/data/vitaQmBTLite; bye"
 	curl -T build-debug/module_user/$(PROJECT_NAME).suprx "ftp://$(PSVITA_IP):1337/ur0:/tai/"
 	curl -T build-debug/module_kernel/$(PROJECT_NAME).skprx "ftp://$(PSVITA_IP):1337/ur0:/tai/"
-	curl -T build-debug/module_user/$(PROJECT_NAME).rco "ftp://$(PSVITA_IP):1337/ur0:/tai/"
+	curl -T build-debug/module_user/$(PROJECT_NAME).rco "ftp://$(PSVITA_IP):1337/ur0:/data/vitaQmBTLite/"
 	echo screen on |nc -v "$(PSVITA_IP)" 1338
 
 .PHONY: reboot

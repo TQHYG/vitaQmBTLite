@@ -18,7 +18,7 @@ this program. If not, see <https://www.gnu.org/licenses/>.
  * @file
  * @brief The bluetooth row injected into the PS Vita Quick Menu.
  *
- * Threading model, copied from two plugins that are proven on real hardware
+ * Threading model, copied from plugins that are proven on real hardware
  * (QuickMenuReborn and devnoname120/livearea-search):
  *
  *   worker thread (ours)          main thread (shell)
@@ -29,11 +29,12 @@ this program. If not, see <https://www.gnu.org/licenses/>.
  *   atomics only                  widget creation, labels, callbacks, logging
  *
  * Hard rules that came out of hardware bisecting:
- *   - the worker thread must never allocate PAF memory, construct PAF objects,
- *     or touch widgets: even `new paf::common::MainThreadCall(...)` off-thread
- *     brought the shell down. MainThreadCallList is the documented way in.
- *   - the worker thread never writes to the log file.
- *   - nothing touches the Quick Menu until the quick menu overlay is actually up.
+ *   - the worker thread must never allocate PAF memory, construct PAF objects or
+ *     touch widgets (even `new paf::common::MainThreadCall(...)` off-thread took
+ *     the shell down);
+ *   - the worker thread never writes to the log file;
+ *   - siblings are reordered with PAF's own SetBehind(), never by editing the
+ *     child list by hand.
  ******************************************************************************/
 
 extern "C" {
@@ -48,6 +49,7 @@ extern "C" {
 
 #include <paf.h>
 #include <psp2/appmgr.h>
+#include <psp2/io/stat.h>
 #include <psp2/kernel/clib.h>
 #include <taihen.h>
 
@@ -60,16 +62,6 @@ void operator delete(void* ptr, size_t size) noexcept {
     (void)size;
     sce_paf_free(ptr);
 }
-
-namespace paf {
-namespace common {
-
-// MainThreadCallList::Register()/Unregister() come from <paf/common/call_list.h>: free functions in a
-// namespace, callable from any thread, with the callback then running once per frame on the shell
-// main thread. That is the documented way in (used by other resident SceShell plugins).
-
-}  // namespace common
-}  // namespace paf
 
 /** Quick Menu body box. Everything in the menu is stacked inside it. */
 #define QUICK_MENU_BOX_ID 0x0EE0C8AFu
@@ -89,16 +81,20 @@ namespace common {
 namespace {
 
 const char* const UI_PLUGIN_NAME = "vitaQmBTLite_ui";
-const char* const UI_RESOURCE_PATH = "ur0:tai/vitaQmBTLite.rco";
+const char* const UI_RESOURCE_DIR = "ur0:data/vitaQmBTLite";
+const char* const UI_RESOURCE_PATH = "ur0:data/vitaQmBTLite/vitaQmBTLite.rco";
+const char* const UI_RESOURCE_PATH_LEGACY = "ur0:tai/vitaQmBTLite.rco";
 
 const char* const TEMPLATE_ROW = "vqmbt_row_template";
 const char* const ID_ROW = "vqmbt_row";
 const char* const ID_TITLE = "vqmbt_title";
 const char* const ID_STATUS = "vqmbt_status";
 const char* const ID_BUTTON = "vqmbt_button";
-const char* const ID_BUTTON_TEXT = "vqmbt_button_text";
 
 const int LABEL_BUFFER = 128;
+
+/** Frames to wait before retrying a failed row creation (avoids log spam). */
+const unsigned int CREATE_RETRY_FRAMES = 120;
 
 /** Worker phase, driven from the worker thread. */
 enum WorkerPhase : int {
@@ -131,6 +127,7 @@ bool language_ready = false;
 int logged_overlay = -1;
 int logged_box_state = -1;
 unsigned int local_frames = 0;
+unsigned int last_create_attempt = 0;
 
 /**
  * Log helper that prefixes a phase marker.
@@ -139,31 +136,6 @@ unsigned int local_frames = 0;
  * @param ... Format arguments.
  */
 #define ROW_LOG(fmt, ...) LOG_INFO("[row] " fmt, ##__VA_ARGS__)
-
-#if VQMBT_REORDER_ROW
-/**
- * Mirror of PAF's internal child list node (see paf/std/ngp/list).
- */
-struct ChildNode {
-    ChildNode* prev;
-    ChildNode* next;
-    void* value;
-};
-
-/**
- * Extract the node pointer behind a PAF list iterator.
- *
- * @param iterator Iterator value.
- * @return Node pointer.
- */
-template <typename T>
-ChildNode* iterator_node(T iterator) {
-    static_assert(sizeof(T) == sizeof(void*), "paf::list iterator is expected to be a single pointer");
-    void* node = NULL;
-    sceClibMemcpy((void*)&node, (const void*)&iterator, sizeof(node));
-    return (ChildNode*)node;
-}
-#endif  // VQMBT_REORDER_ROW
 
 /**
  * Look up a widget by resource id.
@@ -179,7 +151,6 @@ paf::ui::Widget* find_widget(paf::ui::Widget* root, const char* id) {
     return root->FindChild(paf::IDParam(id));
 }
 
-#if VQMBT_REORDER_ROW
 /**
  * Whether a widget is a slider-like control (the brightness slidebar).
  *
@@ -269,47 +240,55 @@ paf::ui::Widget* find_top_level_ancestor(paf::ui::Widget* root, paf::ui::Widget*
     return NULL;
 }
 
+#ifndef NDEBUG
 /**
- * Locate the list node holding `widget`.
+ * Read one component out of a PAF vector.
  *
- * @param parent Container whose child list is walked.
- * @param widget Widget to find.
- * @return Node pointer or NULL.
+ * The bundled `paf::math::v4` only exposes its components through an opaque struct, but the layout is
+ * four floats, so a plain index read is safe.
+ *
+ * @param vector Vector to read.
+ * @param index Component index (0..3).
+ * @return Component value.
  */
-ChildNode* find_child_node(paf::ui::Widget* parent, paf::ui::Widget* widget) {
-    paf::list<paf::ui::Widget*>::iterator it = parent->GetChildrenBegin();
-    paf::list<paf::ui::Widget*>::iterator end = parent->GetChildrenEnd();
-    for (; it != end; ++it) {
-        if (*it == widget) {
-            return iterator_node(it);
-        }
-    }
-    return NULL;
-}
+float vec_at(const void* vector, int index) { return reinterpret_cast<const float*>(vector)[index]; }
+#endif  // NDEBUG
 
 /**
- * Move `node` directly in front of `target` inside the same list.
+ * Log a widget and (optionally) its subtree with geometry. Debug builds only.
  *
- * @param node Node to move.
- * @param target Node to insert before.
- * @return True on success.
+ * @param tag Label for the log line.
+ * @param widget Widget to dump.
+ * @param depth How many levels of children to include.
  */
-bool relink_before(ChildNode* node, ChildNode* target) {
-    if (node == NULL || target == NULL || node == target || node->next == target) {
-        return node != NULL && target != NULL;
+void dump_tree(const char* tag, paf::ui::Widget* widget, int depth) {
+#ifndef NDEBUG
+    if (widget == NULL) {
+        ROW_LOG("%s: <null>", tag);
+        return;
     }
 
-    node->prev->next = node->next;
-    node->next->prev = node->prev;
+    const void* size = widget->GetSize(0);
+    const paf::math::v4 pos_value = widget->GetPos(0, NULL, paf::math::v4(0.0F, 0.0F, 0.0F, 0.0F));
+    ROW_LOG("%s type=\"%s\" id=0x%08X size=(%.1f,%.1f) pos=(%.1f,%.1f) children=%d", tag, widget->GetTypeName(),
+            (unsigned int)widget->GetName().GetIDHash(), vec_at(size, 0), vec_at(size, 1), vec_at(&pos_value, 0),
+            vec_at(&pos_value, 1), widget->GetChildrenNum());
 
-    node->prev = target->prev;
-    node->next = target;
-    target->prev->next = node;
-    target->prev = node;
-
-    return true;
+    if (depth <= 0) {
+        return;
+    }
+    const int32_t children = widget->GetChildrenNum();
+    for (int32_t idx = 0; idx < children; idx++) {
+        char child_tag[32];
+        sceClibSnprintf(child_tag, sizeof(child_tag), "%s/%d", tag, idx);
+        dump_tree(child_tag, widget->GetChild(idx), depth - 1);
+    }
+#else
+    (void)tag;
+    (void)widget;
+    (void)depth;
+#endif  // NDEBUG
 }
-#endif  // VQMBT_REORDER_ROW
 
 /**
  * Human readable name of a box lookup state.
@@ -381,6 +360,16 @@ paf::ui::Widget* find_box(void) {
 }
 
 /**
+ * Make sure our resource directory exists. Main thread only, once.
+ */
+void ensure_resource_dir(void) {
+    int ret = sceIoMkdir(UI_RESOURCE_DIR, 0777);
+    if (ret < 0 && ret != 0x80010011) {  // 0x80010011 = SCE_ERROR_ERRNO_EEXIST
+        LOG_DEBUG(0, "sceIoMkdir(%s) returned 0x%08X", UI_RESOURCE_DIR, ret);
+    }
+}
+
+/**
  * Load our resource plugin if it is not loaded yet. Main thread only.
  *
  * @return True when the plugin is usable.
@@ -395,6 +384,8 @@ bool ensure_plugin(void) {
         return true;
     }
 
+    ensure_resource_dir();
+
     paf::Plugin::InitParam init_param;
     init_param.name = UI_PLUGIN_NAME;
     init_param.caller_name = "__main__";
@@ -408,7 +399,14 @@ bool ensure_plugin(void) {
     paf::Plugin::LoadSync(init_param);
     ui_plugin = paf::Plugin::Find(UI_PLUGIN_NAME);
     if (ui_plugin == NULL) {
-        ROW_LOG("failed to load %s", UI_RESOURCE_PATH);
+        // Older installs keep the .rco next to the plugins; try that before giving up.
+        ROW_LOG("retrying with %s", UI_RESOURCE_PATH_LEGACY);
+        init_param.resource_file = UI_RESOURCE_PATH_LEGACY;
+        paf::Plugin::LoadSync(init_param);
+        ui_plugin = paf::Plugin::Find(UI_PLUGIN_NAME);
+    }
+    if (ui_plugin == NULL) {
+        ROW_LOG("failed to load the resource plugin");
         return false;
     }
 
@@ -450,18 +448,17 @@ void refresh_row(void) {
 
     paf::ui::Widget* button = find_widget(row_widget, ID_BUTTON);
     if (button != NULL) {
+        if (ui_render_button(&view_model, i18n_current_index(), buffer, LABEL_BUFFER) >= 0) {
+            button->SetString(paf::wstring(buffer));
+        }
+        // Dim the action while it must not react.
         button->SetColor(view_model.button_enabled ? paf::math::v4(1.0F, 1.0F, 1.0F, 1.0F)
-                                                   : paf::math::v4(1.0F, 1.0F, 1.0F, 0.35F));
-    }
-
-    paf::ui::Widget* button_text = find_widget(row_widget, ID_BUTTON_TEXT);
-    if (button_text != NULL && ui_render_button(&view_model, i18n_current_index(), buffer, LABEL_BUFFER) >= 0) {
-        button_text->SetString(paf::wstring(buffer));
+                                                   : paf::math::v4(1.0F, 1.0F, 1.0F, 0.4F));
     }
 }
 
 /**
- * Button event handler: start the "connect every paired device" queue. Main thread only.
+ * Action handler: start the "connect every paired device" queue. Main thread only.
  *
  * @param type Event type.
  * @param self Widget that received the event.
@@ -480,11 +477,11 @@ void on_button_event(int32_t type, paf::ui::Handler* self, paf::ui::Event* event
     UiViewModel view_model;
     ui_compute(&state.ui, &view_model);
     if (!view_model.button_enabled) {
-        ROW_LOG("button press ignored (bluetooth off, queue running, or nothing to connect)");
+        ROW_LOG("action ignored (bluetooth off, queue running, or nothing to connect)");
         return;
     }
 
-    ROW_LOG("button pressed, starting the connect queue");
+    ROW_LOG("action triggered, starting the connect queue");
     int ret = kvqmbt_queue_start();
     if (ret < 0) {
         LOG_ERROR("kvqmbt_queue_start returned error 0x%08X", ret);
@@ -510,17 +507,18 @@ void on_row_terminated(int32_t type, paf::ui::Handler* self, paf::ui::Event* eve
 
     ROW_LOG("row destroyed, quick menu closed");
     row_widget = NULL;
+    row_box = NULL;
 }
 
 /**
- * Attach the button behaviour to the row that was just created. Main thread only.
+ * Attach the tap behaviour to the row. Main thread only.
  *
  * @return True when the callbacks were registered.
  */
 bool register_callbacks(void) {
     paf::ui::Widget* button = find_widget(row_widget, ID_BUTTON);
     if (button == NULL) {
-        ROW_LOG("row has no button (%s)", ID_BUTTON);
+        ROW_LOG("row has no action widget (%s)", ID_BUTTON);
         return false;
     }
 
@@ -533,42 +531,39 @@ bool register_callbacks(void) {
 }
 
 /**
- * Move the row in front of the brightness slidebar.
+ * Move the row in front of the brightness slidebar using PAF's own sibling reordering.
  *
- * Only compiled into the reorder build: relinking SceShell's child list is the most invasive thing
- * this plugin can do, so it ships as a separate artifact until the plain insertion is proven.
+ * Only built into the reorder variant.
  *
  * @param box Quick Menu body box.
  */
 #if VQMBT_REORDER_ROW
-void reorder_row(paf::ui::Widget* box) {
+void move_row_before_slider(paf::ui::Widget* box) {
     paf::ui::Widget* slider = find_first_slider(box, 0);
     if (slider == NULL) {
-        ROW_LOG("no slidebar found in the box, leaving the row at the bottom");
+        ROW_LOG("no slidebar in the box, leaving the row at the bottom");
         return;
     }
 
     paf::ui::Widget* slider_top = find_top_level_ancestor(box, slider);
-    ROW_LOG("slidebar type=\"%s\" top=%p", slider->GetTypeName(), (void*)slider_top);
     if (slider_top == NULL) {
+        ROW_LOG("slidebar %p is not a direct box child, leaving the row at the bottom", (void*)slider);
         return;
     }
 
-    ChildNode* row_node = find_child_node(box, row_widget);
-    ChildNode* slider_node = find_child_node(box, slider_top);
-    if (row_node == NULL || slider_node == NULL || row_node->value != row_widget || slider_node->value != slider_top) {
-        ROW_LOG("child list layout mismatch, not reordering");
-        return;
-    }
+    int32_t ret = row_widget->SetBehind(slider_top);
+    ROW_LOG("SetBehind(slidebar top=%p) returned 0x%08X", (void*)slider_top, ret);
 
-    if (!relink_before(row_node, slider_node)) {
-        ROW_LOG("failed to relink the row");
-        return;
+    // Log the resulting order so a wrong position shows up in the log instead of on screen.
+    const int32_t children = box->GetChildrenNum();
+    for (int32_t idx = 0; idx < children; idx++) {
+        paf::ui::Widget* child = box->GetChild(idx);
+        if (child == row_widget) {
+            ROW_LOG("row is now box child #%d", idx);
+        } else if (child == slider_top) {
+            ROW_LOG("slidebar group is now box child #%d", idx);
+        }
     }
-
-    ROW_LOG("row inserted in front of the brightness slidebar");
-    box->UpdateSize();
-    row_widget->UpdateSize();
 }
 #endif  // VQMBT_REORDER_ROW
 
@@ -579,6 +574,8 @@ void reorder_row(paf::ui::Widget* box) {
  * @return True on success.
  */
 bool create_row(paf::ui::Widget* box) {
+    last_create_attempt = local_frames;
+
     // TemplateOpenParam's constructor is not exported by ScePaf; a zeroed instance is equivalent to
     // "no page event handlers", which is all we need.
     alignas(8) unsigned char template_param_storage[sizeof(paf::Plugin::TemplateOpenParam)] = {0};
@@ -595,25 +592,60 @@ bool create_row(paf::ui::Widget* box) {
     }
 
 #if VQMBT_REORDER_ROW
-    reorder_row(box);
+    move_row_before_slider(box);
 #endif
 
-#ifndef NDEBUG
-    const int32_t children = box->GetChildrenNum();
-    ROW_LOG("box has %d children:", children);
-    for (int32_t idx = 0; idx < children; idx++) {
-        paf::ui::Widget* child = box->GetChild(idx);
-        if (child == NULL) {
-            continue;
-        }
-        ROW_LOG("  [%d] type=\"%s\" id=0x%08X children=%d", idx, child->GetTypeName(),
-                (unsigned int)child->GetName().GetIDHash(), child->GetChildrenNum());
+    if (!register_callbacks()) {
+        return false;
     }
-#else
-    (void)box;
-#endif  // NDEBUG
 
-    return register_callbacks();
+    // Geometry dump: lets the layout be corrected from a log instead of by trial and error.
+    dump_tree("row", row_widget, 1);
+    paf::ui::Widget* slider = find_first_slider(box, 0);
+    if (slider != NULL) {
+        dump_tree("system-row", find_top_level_ancestor(box, slider), 1);
+    }
+
+    return true;
+}
+
+/**
+ * Keep the row in sync with the currently open Quick Menu.
+ */
+void service_row(void) {
+    // Cheap path: while our row is alive, only re-check that the box still owns it. The expensive
+    // impose-root walk is skipped, which keeps the per-frame cost negligible.
+    if (row_widget != NULL && row_box != NULL) {
+        if (find_widget(row_box, ID_ROW) != row_widget) {
+            row_widget = NULL;
+            row_box = NULL;
+            return;
+        }
+        if (bt_state_take_dirty()) {
+            refresh_row();
+        }
+        return;
+    }
+
+    if ((local_frames - last_create_attempt) < CREATE_RETRY_FRAMES) {
+        return;
+    }
+
+    paf::ui::Widget* box = find_box();
+    if (box == NULL) {
+        return;
+    }
+
+    row_box = box;
+    row_widget = NULL;
+    if (!ensure_plugin() || !create_row(box)) {
+        return;
+    }
+
+    bt_state_mark_dirty();
+    if (bt_state_take_dirty()) {
+        refresh_row();
+    }
 }
 
 /**
@@ -640,25 +672,7 @@ void frame_callback(void* userdata) {
         }
     }
 
-    // The box only exists while the Quick Menu is built, so its presence is the trigger. The overlay
-    // flag is logged for diagnostics but not required: on some firmwares it stays clear.
-    paf::ui::Widget* box = find_box();
-    if (box == NULL) {
-        row_widget = NULL;
-        row_box = NULL;
-    } else {
-        if (row_box != box || row_widget == NULL || find_widget(box, ID_ROW) == NULL) {
-            row_box = box;
-            row_widget = NULL;
-            if (ensure_plugin() && create_row(box)) {
-                bt_state_mark_dirty();
-            }
-        }
-
-        if (row_widget != NULL && bt_state_take_dirty()) {
-            refresh_row();
-        }
-    }
+    service_row();
 
     if ((local_frames % HEARTBEAT_FRAMES) == 0) {
         ROW_LOG("heartbeat: frames=%u overlay=%d appmgr=0x%08X box_state=%s row=%p", local_frames, (int)up,
