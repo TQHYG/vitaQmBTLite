@@ -1,6 +1,7 @@
 /*
-This file is part of vitaQmBluetooth.
+This file is part of vitaQmBTLite.
 Copyright © 2026 Robpol86
+Copyright © 2026 TQHYG
 
 This program is free software: you can redistribute it and/or modify it under
 the terms of the GNU General Public License as published by the Free Software
@@ -17,12 +18,18 @@ this program. If not, see <https://www.gnu.org/licenses/>.
 /******************************************************************************
  * @file
  * @brief Listen for and handle events emitted by the kernel module.
+ *
+ * The ring buffer is polled instead of waiting on a kernel-created event flag: wrapping a kernel
+ * event flag into this process needs ksceKernelCreateUserUid(), which hung SceShell when called
+ * during boot. One syscall per idle cycle costs nothing.
  ******************************************************************************/
 
 #include "kmod_event.h"
 
+#include <psp2/kernel/clib.h>
 #include <psp2/kernel/error.h>
 #include <psp2/kernel/threadmgr.h>
+#include <stdatomic.h>
 #include <stdbool.h>
 
 #include "log.h"
@@ -30,20 +37,22 @@ this program. If not, see <https://www.gnu.org/licenses/>.
 
 #define THREAD_PRIORITY 0x96 /* Higher value = lower priority. */
 #define THREAD_STACK_SIZE 0x4000
+#define POLL_INTERVAL_US (200 * 1000)
 
 static KmeCallback cb_on_start = NULL;
 static KmeCallback cb_on_event_dropped = NULL;
 static KmeCallbackEvent cb_on_event = NULL;
-static SceUID uid_event_flag = -1;
+static KmeCallback cb_on_poll = NULL;
 static SceUID uid_thread = -1;
 static _Atomic bool run_thread = false;
 
 /**
- * Retrieve events from the kernel module's ring buffer via syscall and pass them to handle_event().
+ * Retrieve events from the kernel module's ring buffer via syscall and pass them to the event callback.
  */
 static void fetch_events(void) {
     while (true) {
-        VqmbtEvent event = {0};
+        VqmbtEvent event;
+        sceClibMemset(&event, 0, sizeof(event));
 
         // Fetch event data.
         int ret = kvqmbt_read_event(&event, 1);
@@ -78,9 +87,7 @@ static void fetch_events(void) {
 }
 
 /**
- * Event thread that retrieves the event flag UID from a syscall and waits for bluetooth events from the kernel module.
- *
- * The thread waits for and runs fetch_events() until run_thread signals it to stop.
+ * Event thread that polls the kernel module for bluetooth events until asked to stop.
  *
  * @return Success always.
  */
@@ -97,32 +104,18 @@ static int event_thread(SceSize args, void* argp) {
         cb_on_start();
     }
 
-    // Get event flag.
-    uid_event_flag = kvqmbt_get_wrapped_event_flag();
-    LOG_DEBUG(0, "kvqmbt_get_wrapped_event_flag returned 0x%08X", uid_event_flag);
-    if (uid_event_flag < 0) {
-        // TODO handle when kmod not loaded https://github.com/Robpol86/vitaQmBluetooth/issues/108
-        LOG_ERROR("kvqmbt_get_wrapped_event_flag returned error 0x%08X", uid_event_flag);
-        return 0;
-    }
-
     // Run until thread is stopped.
     while (run_thread) {
-        // Wait for kernel module event.
-        unsigned int timeout = 200 * 1000;
-        int ret = sceKernelWaitEventFlag(uid_event_flag, 1, SCE_EVENT_WAITOR | SCE_EVENT_WAITCLEAR_PAT, NULL, &timeout);
-        if (ret < 0 && ret != SCE_KERNEL_ERROR_WAIT_TIMEOUT) {
-            LOG_ERROR("sceKernelWaitEventFlag returned error 0x%08X", ret);
+        fetch_events();
+
+        if (cb_on_poll == NULL) {
+            LOG_ERROR("cb_on_poll is null");
             break;
         }
+        cb_on_poll();
 
-        // Fetch and handle events.
-        fetch_events();
+        sceKernelDelayThread(POLL_INTERVAL_US);
     }
-
-    // Thread is stopping, clean up.
-    kvqmbt_unwrap_event_flag();
-    uid_event_flag = -1;
 
     LOG_DEBUG(0, "Thread exiting");
 
@@ -132,14 +125,13 @@ static int event_thread(SceSize args, void* argp) {
 /**
  * Create a thread to handle events from the kernel module and start it.
  *
- * TODO:
- * - Return errors so caller can return non-success.
- *
  * @param on_start Call this function from the thread when it starts.
  * @param on_event_dropped Call this function from the thread when dropped/missed kernel events are detected.
  * @param on_event Call this function from the thread when an event is detected.
+ * @param on_poll Call this function from the thread once per idle cycle.
  */
-void kmod_event_start(KmeCallback on_start, KmeCallback on_event_dropped, KmeCallbackEvent on_event) {
+void kmod_event_start(KmeCallback on_start, KmeCallback on_event_dropped, KmeCallbackEvent on_event,
+                      KmeCallback on_poll) {
     if (uid_thread >= 0) {
         return;
     }
@@ -147,6 +139,7 @@ void kmod_event_start(KmeCallback on_start, KmeCallback on_event_dropped, KmeCal
     cb_on_start = on_start;
     cb_on_event_dropped = on_event_dropped;
     cb_on_event = on_event;
+    cb_on_poll = on_poll;
     run_thread = true;
 
     // Create the thread.
@@ -165,9 +158,6 @@ void kmod_event_start(KmeCallback on_start, KmeCallback on_event_dropped, KmeCal
 
 /**
  * Shut down the running event-handling thread.
- *
- * TODO:
- * - Return errors so caller can return non-success.
  */
 void kmod_event_stop(void) {
     if (uid_thread < 0) {

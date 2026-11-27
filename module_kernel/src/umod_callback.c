@@ -1,6 +1,7 @@
 /*
-This file is part of vitaQmBluetooth.
+This file is part of vitaQmBTLite.
 Copyright © 2026 Robpol86
+Copyright © 2026 TQHYG
 
 This program is free software: you can redistribute it and/or modify it under
 the terms of the GNU General Public License as published by the Free Software
@@ -17,6 +18,11 @@ this program. If not, see <https://www.gnu.org/licenses/>.
 /******************************************************************************
  * @file
  * @brief Send events to the user module.
+ *
+ * Deliberately just a ring buffer: no event flags and no cross-process UID juggling.
+ * ksceKernelCreateUserUid() made SceShell hang when the user module wrapped our flag from a
+ * freshly created thread during boot, so the user side now polls this buffer instead (one syscall
+ * per idle cycle, which is free in practice).
  ******************************************************************************/
 
 #include "umod_callback.h"
@@ -34,12 +40,9 @@ this program. If not, see <https://www.gnu.org/licenses/>.
 static VqmbtEvent ring_buffer[RING_BUFFER_SIZE];
 static _Atomic unsigned int ring_buffer_write_idx = 0;
 static _Atomic unsigned int ring_buffer_read_idx = 0;
-static SceUID event_flag_uid = -1;
-static SceUID event_flag_puid = -1;
-static SceUID event_flag_user_pid = -1;
 
 /**
- * Write a new event into the ring buffer and notify the user module of the new event.
+ * Write a new event into the ring buffer.
  *
  * @param event Event details.
  * @return 0 on success, negative on error.
@@ -55,16 +58,6 @@ int umod_cb_emit_event(const VqmbtEvent* event) {
     ring_buffer[slot_no] = *event;
     atomic_store_explicit(&ring_buffer_write_idx, write_idx + 1, memory_order_release);
     LOG_DEBUG(0, "Wrote event to slot_no=%d (write_idx=0x%08X)", slot_no, write_idx);
-
-    // Tell the consumer an event is ready to be read.
-    if (event_flag_uid >= 0) {
-        int ret = ksceKernelSetEventFlag(event_flag_uid, 1);
-        if (ret < 0) {
-            LOG_ERROR("ksceKernelSetEventFlag(event_flag_uid=0x%08X) returned error 0x%08X", event_flag_uid, ret);
-        } else {
-            LOG_DEBUG(0, "ksceKernelSetEventFlag(event_flag_uid=0x%08X) returned %d", event_flag_uid, ret);
-        }
-    }
 
     return 0;
 }
@@ -131,98 +124,19 @@ int kvqmbt_read_event(VqmbtEvent* event, int num_events) {
 }
 
 /**
- * Wrap the kernel-context event flag UID into a UID accessible from the user module's context.
- *
- * @return The wrapped event flag UID on success, negative on error.
- */
-SceUID kvqmbt_get_wrapped_event_flag(void) {
-    // Sanity check.
-    if (event_flag_uid < 0) {
-        LOG_ERROR("event_flag_uid is not initialized: 0x%08X", event_flag_uid);
-        return VQMBT_ERROR_NOT_READY;
-    }
-    if (event_flag_puid >= 0) {
-        // Already wrapped.
-        LOG_DEBUG(0, "Already wrapped");
-        return event_flag_puid;
-    }
-
-    // Get the caller's pid (e.g. the user module's pid when calling this via syscall).
-    event_flag_user_pid = ksceKernelGetProcessId();
-    if (event_flag_user_pid < 0) {
-        LOG_ERROR("ksceKernelGetProcessId returned error 0x%08X", event_flag_user_pid);
-        return event_flag_user_pid;
-    }
-    LOG_DEBUG(0, "ksceKernelGetProcessId returned pid=0x%08X", event_flag_user_pid);
-
-    // Wrap event_flag_uid into a uid the user module can access.
-    event_flag_puid = ksceKernelCreateUserUid(event_flag_user_pid, event_flag_uid);
-    if (event_flag_puid < 0) {
-        LOG_ERROR("ksceKernelCreateUserUid returned error 0x%08X", event_flag_puid);
-        return event_flag_puid;
-    }
-    LOG_DEBUG(0, "ksceKernelCreateUserUid returned event_flag_puid=0x%08X", event_flag_puid);
-
-    return event_flag_puid;
-}
-
-/**
- * Delete the wrapped event flag's "wrapping".
- */
-void kvqmbt_unwrap_event_flag(void) {
-    if (event_flag_puid < 0) {
-        return;
-    }
-
-    int ret = ksceKernelDeleteUserUid(event_flag_user_pid, event_flag_puid);
-    if (ret < 0) {
-        LOG_ERROR("ksceKernelDeleteUserUid(pid=0x%08X, puid=0x%08X) returned error 0x%08X", event_flag_user_pid,
-                  event_flag_puid, ret);
-        return;
-    }
-    LOG_DEBUG(0, "ksceKernelDeleteUserUid(pid=0x%08X, puid=0x%08X) returned 0x%08X", event_flag_user_pid, event_flag_puid,
-              ret);
-
-    event_flag_puid = -1;
-    event_flag_user_pid = -1;
-}
-
-/**
- * Initialize the event flag used to send signals to the user module.
+ * Initialize the event channel.
  *
  * @return 0 on success, negative on error.
  */
 int umod_cb_start(void) {
-    // Create an event flag.
-    event_flag_uid = ksceKernelCreateEventFlag("kvqmbt-umod_callback-event_flag", 0, 0, NULL);
-    if (event_flag_uid < 0) {
-        LOG_ERROR("ksceKernelCreateEventFlag returned error 0x%08X", event_flag_uid);
-        return VQMBT_ERROR_KERNEL_SIDE;
-    }
-    LOG_DEBUG(0, "ksceKernelCreateEventFlag returned event_flag_uid=0x%08X", event_flag_uid);
-
+    atomic_store(&ring_buffer_write_idx, 0);
+    atomic_store(&ring_buffer_read_idx, 0);
     return 0;
 }
 
 /**
- * Cleanup and de-initialize the event flag.
+ * Tear down the event channel.
  *
  * @return 0 on success, negative on error.
  */
-int umod_cb_stop(void) {
-    // Delete wrapped event flag uid.
-    kvqmbt_unwrap_event_flag();
-
-    // Delete the event flag.
-    if (event_flag_uid >= 0) {
-        int ret = ksceKernelDeleteEventFlag(event_flag_uid);
-        if (ret < 0) {
-            LOG_ERROR("ksceKernelDeleteEventFlag returned error 0x%08X", ret);
-            return VQMBT_ERROR_KERNEL_SIDE;
-        }
-        LOG_DEBUG(0, "ksceKernelDeleteEventFlag returned 0x%08X", ret);
-        event_flag_uid = -1;
-    }
-
-    return 0;
-}
+int umod_cb_stop(void) { return 0; }

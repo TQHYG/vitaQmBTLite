@@ -19,5 +19,3 @@
         - kvqmbt_queue_status
         - kvqmbt_queue_state
         - kvqmbt_read_event
-        - kvqmbt_get_wrapped_event_flag
-        - kvqmbt_unwrap_event_flag

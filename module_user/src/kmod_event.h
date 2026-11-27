@@ -1,6 +1,7 @@
 /*
-This file is part of vitaQmBluetooth.
+This file is part of vitaQmBTLite.
 Copyright © 2026 Robpol86
+Copyright © 2026 TQHYG
 
 This program is free software: you can redistribute it and/or modify it under
 the terms of the GNU General Public License as published by the Free Software
@@ -27,7 +28,7 @@ this program. If not, see <https://www.gnu.org/licenses/>.
 typedef void (*KmeCallback)(void);
 typedef void (*KmeCallbackEvent)(const VqmbtEvent* event);
 
-void kmod_event_start(KmeCallback on_start, KmeCallback on_event_dropped, KmeCallbackEvent on_event);
+void kmod_event_start(KmeCallback on_start, KmeCallback on_event_dropped, KmeCallbackEvent on_event, KmeCallback on_poll);
 void kmod_event_stop(void);
 
 #endif  // KMOD_EVENT_H

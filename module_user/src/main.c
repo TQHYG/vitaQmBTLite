@@ -18,10 +18,18 @@ this program. If not, see <https://www.gnu.org/licenses/>.
 /******************************************************************************
  * @file
  * @brief Main entrypoint of the user plugin.
+ *
+ * VQMBT_STAGE (see sce_shell.c) decides how much boots up, so a single build can be bisected on
+ * hardware:
+ *   0: read-only SceShell diagnostics, nothing else
+ *   1: + kernel event polling thread
+ *   2: + hook that only counts invocations
+ *   3: + the Quick Menu row (the real plugin)
  ******************************************************************************/
 
 #include <psp2/kernel/modulemgr.h>
 #include <stdbool.h>
+#include <stdint.h>
 
 #include "bt_state.h"
 #include "i18n.h"
@@ -31,6 +39,11 @@ this program. If not, see <https://www.gnu.org/licenses/>.
 #include "quickmenu_row.h"
 #include "sce_shell.h"
 
+#ifndef VQMBT_STAGE
+#define VQMBT_STAGE 3
+#endif
+
+#if VQMBT_STAGE >= 1
 /**
  * Called by the kernel event thread when dropped events were detected.
  *
@@ -56,12 +69,33 @@ static void on_event(const VqmbtEvent* event) {
 }
 
 /**
- * Called by the kernel event thread before it starts waiting for events.
+ * Called by the kernel event thread before it starts polling.
  */
 static void on_event_thread_start(void) {
     bt_state_refresh();
     quickmenu_row_request_refresh();
 }
+
+/**
+ * Called by the kernel event thread once per idle cycle.
+ *
+ * This is the only place that reacts to the SceShell hook: the hook itself must not touch PAF.
+ */
+static void on_poll(void) {
+    void* parent = NULL;
+    if (!sce_shell_take_hook_notification(&parent)) {
+        return;
+    }
+
+#if VQMBT_STAGE >= 3
+    quickmenu_row_on_quick_menu_ready(parent);
+    quickmenu_row_request_refresh();
+#else
+    // Stage 2 stops here: it only proves the hook fires (and with which widget) without touching PAF.
+    LOG_INFO("Hook fired (stage %d), parent=0x%08X", VQMBT_STAGE, (unsigned int)(uintptr_t)parent);
+#endif
+}
+#endif  // VQMBT_STAGE >= 1
 
 /**
  * Main entrypoint. Called when the module is started.
@@ -78,26 +112,27 @@ int module_start(SceSize args, const void* argp) {
 
     // Initialize logging.
     logfile_init();
-    LOG_INFO("Starting (ABI %d)", VQMBT_ABI_VERSION);
+    LOG_INFO("Starting (ABI %d, stage %d)", VQMBT_ABI_VERSION, VQMBT_STAGE);
 
-    // Localization.
-    i18n_init();
-
-    // Cached bluetooth state shared with the UI.
-    int ret = bt_state_start();
-    if (ret < 0) {
-        LOG_ERROR("bt_state_start returned error 0x%08X", ret);
-        return SCE_KERNEL_START_SUCCESS;
-    }
-
-    // Hook SceShell so we can add the row to the Quick Menu.
-    ret = sce_shell_start();
+    // Hook SceShell (stage >= 2) and log the diagnostics that let us verify the call site.
+    int ret = sce_shell_start();
     if (ret < 0) {
         LOG_ERROR("sce_shell_start returned error 0x%08X", ret);
     }
 
-    // Listen for bluetooth events from the kernel module.
-    kmod_event_start(on_event_thread_start, on_event_dropped, on_event);
+#if VQMBT_STAGE >= 1
+    // Localization (reads the registry: skipped in diagnostic stage 0).
+    i18n_init();
+
+    // Cached bluetooth state shared with the UI.
+    ret = bt_state_start();
+    if (ret < 0) {
+        LOG_ERROR("bt_state_start returned error 0x%08X", ret);
+    }
+
+    // Listen for bluetooth events from the kernel module and react to the Quick Menu hook.
+    kmod_event_start(on_event_thread_start, on_event_dropped, on_event, on_poll);
+#endif  // VQMBT_STAGE >= 1
 
     LOG_INFO("Started");
 
@@ -119,7 +154,9 @@ int module_stop(SceSize args, const void* argp) {
 
     LOG_INFO("Stopping");
 
+#if VQMBT_STAGE >= 1
     kmod_event_stop();
+#endif
 
     int ret = sce_shell_stop();
     if (ret < 0) {
@@ -127,7 +164,9 @@ int module_stop(SceSize args, const void* argp) {
         failed = true;
     }
 
+#if VQMBT_STAGE >= 1
     bt_state_stop();
+#endif
 
     LOG_INFO("Stopped");
 

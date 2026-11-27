@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.0.1] - 2026-08-25
+
+### Fixed
+
+- SceShell no longer hangs at the boot logo. The user module used to wrap the kernel event flag with
+  `ksceKernelCreateUserUid()` from a freshly created thread while SceShell was still starting, which
+  deadlocked the shell. The kernel event channel is now a plain ring buffer polled by the user module,
+  and the cross-process UID helpers are gone.
+
+### Changed
+
+- The SceShell hook no longer does any widget or PAF work: it only counts invocations and remembers the
+  widget it was handed. Everything else happens on the shell main thread, driven by the polling thread.
+  This removes the PAF re-entrancy (`Plugin::LoadSync` from inside `music_widget_init`) that could
+  deadlock the Quick Menu.
+- `sce_shell_start()` now validates the `bl` instruction before hooking, logs the decoded target, a
+  prologue dump and every call target inside the first 0x1200 bytes of `quick_menu_init`.
+- Diagnostic builds ship four plugins that boot progressively more of the plugin, so a single build can
+  be bisected on hardware: `vitaQmBTLite_stage0.suprx` (read-only diagnostics), `_stage1` (adds the
+  polling thread), `_stage2` (adds the counting hook) and `vitaQmBTLite.suprx` (the full plugin).
+
 ## [2.0.0] - 2026-08-25
 
 Rewritten from scratch as a standalone plugin: QuickMenuReborn is gone, the Quick Menu row is injected

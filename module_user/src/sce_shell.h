@@ -23,11 +23,20 @@ this program. If not, see <https://www.gnu.org/licenses/>.
 #define SCE_SHELL_H
 
 /**
- * Hook SceShell so that quickmenu_row_on_quick_menu_ready() runs whenever the Quick Menu is built.
+ * Resolve SceShell, verify the quick_menu_init call site, log diagnostics and (from stage 2 on)
+ * install the hook.
  *
  * @return 0 on success, negative on error.
  */
 int sce_shell_start(void);
+
+/**
+ * Check whether the hook observed a Quick Menu build since the last call.
+ *
+ * @param parent_out Receives the widget handed to the hooked function (may be NULL).
+ * @return 1 when there is a pending notification, 0 otherwise.
+ */
+int sce_shell_take_hook_notification(void** parent_out);
 
 /**
  * Release the hooks taken by sce_shell_start().

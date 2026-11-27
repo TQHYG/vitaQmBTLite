@@ -70,6 +70,20 @@ Every CI run publishes two builds:
 Use the debug build when reporting a problem; the log contains the firmware NID, the hook address and a
 dump of the Quick Menu box children.
 
+### Diagnostic stages (debug build)
+
+The debug artifact also ships three plugins that boot progressively more of the plugin, so a boot
+problem can be bisected on hardware by renaming one file to `vitaQmBTLite.suprx`:
+
+| File                          | Boots                                                   |
+| ----------------------------- | ------------------------------------------------------- |
+| `vitaQmBTLite_stage0.suprx`   | only the SceShell read-only diagnostics                 |
+| `vitaQmBTLite_stage1.suprx`   | + the kernel event polling thread                       |
+| `vitaQmBTLite_stage2.suprx`   | + the SceShell hook, which only counts invocations      |
+| `vitaQmBTLite.suprx`          | + the Quick Menu row (the actual plugin)                |
+
+`vitaQmBTLite.skprx` and `vitaQmBTLite.rco` are the same for all stages.
+
 ## Build
 
 Requires [VitaSDK](https://vitasdk.org/), CMake 3.28+, Python 3, `patch` and a host C++ compiler.
