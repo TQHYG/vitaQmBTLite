@@ -21,6 +21,7 @@ this program. If not, see <https://www.gnu.org/licenses/>.
 
 #include <cmocka.h>
 #include <fff.h>
+#include <string.h>
 
 // Include source code to test.
 #define _PSP2KERN_KERNEL_CPU_H_      // Blocks vitasdk cpu.h
@@ -39,7 +40,7 @@ FAKE_VALUE_FUNC(int, ksceKernelDelayThread, SceUInt);
 FAKE_VALUE_FUNC(int, ksceKernelGetThreadId);
 FAKE_VALUE_FUNC(int, ksceRtcGetCurrentClock, SceDateTime*, int);
 FAKE_VALUE_FUNC_VARARG(int, ksceKernelPrintf, const char*, ...);
-FAKE_VOID_FUNC_VARARG(logfile_write_line, int, int, int, const char*, ...);
+FAKE_VOID_FUNC_VARARG(logfile_write_line, const char*, ...);
 
 /**
  * Setup test fixture. Called before each test.

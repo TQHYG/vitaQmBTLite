@@ -12,6 +12,8 @@ add_executable("${MODULE_NAME}"
   src/main.c
   src/bluetooth.c
   src/bt_event.c
+  src/connect_queue.c
+  src/cq_logic.c
   src/logfile.c
   src/umod_callback.c
 )

@@ -1,0 +1,16 @@
+InheritParentConfig: true
+# The user plugin drives ScePaf from a freestanding C++ translation unit that pokes at binary widget
+# structures, and it shares plain-C headers with the kernel module. A handful of hosted-C++ rules
+# therefore do not apply here.
+Checks: >
+  -cppcoreguidelines-avoid-c-arrays,
+  -cppcoreguidelines-avoid-do-while,
+  -cppcoreguidelines-macro-usage,
+  -cppcoreguidelines-pro-bounds-array-to-pointer-decay,
+  -cppcoreguidelines-pro-bounds-pointer-arithmetic,
+  -cppcoreguidelines-pro-type-cstyle-cast,
+  -cppcoreguidelines-pro-type-reinterpret-cast,
+  -cppcoreguidelines-pro-type-vararg,
+  -cppcoreguidelines-use-enum-class,
+  -misc-const-correctness,
+  -performance-enum-size,

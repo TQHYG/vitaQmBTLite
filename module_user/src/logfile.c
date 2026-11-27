@@ -1,6 +1,7 @@
 /*
-This file is part of vitaQmBluetooth.
+This file is part of vitaQmBTLite.
 Copyright © 2026 Robpol86
+Copyright © 2026 TQHYG
 
 This program is free software: you can redistribute it and/or modify it under
 the terms of the GNU General Public License as published by the Free Software
@@ -17,37 +18,29 @@ this program. If not, see <https://www.gnu.org/licenses/>.
 /******************************************************************************
  * @file
  * @brief Module-specific functions for log files.
+ *
+ * Diagnostic builds append to a single file (ux0:data/<PROJECT_NAME>.log).
+ * Release builds compile all of this out (NDEBUG).
  ******************************************************************************/
 
 #include "logfile.h"
 
 #include <psp2/io/fcntl.h>
-#include <psp2/io/stat.h>
 #include <stdbool.h>
 
 #include "log.h"
 
+#ifndef NDEBUG
 static bool is_initialized = false;
+#endif  // NDEBUG
 
 /**
  * Initialize the log file dependencies.
+ *
+ * The log file lives directly in the ux0:data root, which always exists, so there is nothing to create up front.
  */
 void logfile_init(void) {
 #ifndef NDEBUG
-    int ret = 0;
-
-    // Create log directories.
-    ret = sceIoMkdir(LOGFILE_DIR_PARENT, 0777);
-    if (ret < 0 && ret != SCE_ERROR_ERRNO_EEXIST) {
-        LOG_ERROR("sceIoMkdir(log_dir=\"%s\") returned error 0x%08X", LOGFILE_DIR_PARENT, ret);
-        return;
-    }
-    ret = sceIoMkdir(LOGFILE_DIR, 0777);
-    if (ret < 0 && ret != SCE_ERROR_ERRNO_EEXIST) {
-        LOG_ERROR("sceIoMkdir(log_dir=\"%s\") returned error 0x%08X", LOGFILE_DIR, ret);
-        return;
-    }
-
     is_initialized = true;
 #endif  // NDEBUG
 }
@@ -55,34 +48,17 @@ void logfile_init(void) {
 /**
  * Write a log statement to the log file.
  *
- * TODO:
- * - Optimize
+ * TODO: Optimize (keeping the file open would cut one open/close pair per line).
  *
- * @param y Current year (for the filename).
- * @param m Current month (for the filename).
- * @param d Current day (for the filename).
  * @param line Log statement format string (supports %s and other format specifiers).
  * @param ... Arguments for the format specifiers.
  */
-void logfile_write_line(int y, int m, int d, const char* line, ...) {
+void logfile_write_line(const char* line, ...) {
+#ifndef NDEBUG
     if (!is_initialized) {
         return;
     }
     int ret = 0;
-
-    // Determine filename.
-    char log_file_path[256];
-    ret = sceClibSnprintf(log_file_path, sizeof(log_file_path), LOGFILE_DIR LOGFILE_FILENAME_FORMAT, y, m, d);
-    if (ret < 0) {
-        is_initialized = false;
-        LOG_ERROR("sceClibSnprintf returned error 0x%08X", ret);
-        return;
-    }
-    if ((size_t)ret >= sizeof(log_file_path)) {
-        is_initialized = false;
-        LOG_ERROR("sceClibSnprintf truncated the file path");
-        return;
-    }
 
     // Format line.
     char buffer[LOGFILE_LINE_BUFFER];
@@ -104,12 +80,15 @@ void logfile_write_line(int y, int m, int d, const char* line, ...) {
     }
 
     // Write to log file.
-    SceUID fd = sceIoOpen(log_file_path, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_APPEND, 0666);
+    SceUID fd = sceIoOpen(LOGFILE_PATH, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_APPEND, 0666);
     if (fd < 0) {
         is_initialized = false;
-        LOG_ERROR("sceIoOpen(log_file_path=\"%s\") returned error 0x%08X", log_file_path, fd);
+        LOG_ERROR("sceIoOpen(log_file_path=\"%s\") returned error 0x%08X", LOGFILE_PATH, fd);
         return;
     }
     sceIoWrite(fd, buffer, buffer_len);
     sceIoClose(fd);
+#else
+    (void)line;
+#endif  // NDEBUG
 }

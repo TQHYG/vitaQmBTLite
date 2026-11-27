@@ -2,7 +2,6 @@ include("${CMAKE_SOURCE_DIR}/cmake/common.cmake" REQUIRED)
 
 # Set variables.
 set(MODULE_NAME "${PROJECT_NAME}Test")
-set(VENDOR_DIR "${CMAKE_SOURCE_DIR}/vendor")
 
 # Enable FetchContent feature.
 include(FetchContent)
@@ -58,9 +57,6 @@ foreach(test_src_file_abs ${TEST_SRC_FILES})
   target_include_directories("${test_name}" PRIVATE
     "${CMAKE_SOURCE_DIR}/${src_module_dir_name}/src"
   )
-  if(src_module_dir_name STREQUAL "module_user")
-    target_include_directories("${test_name}" PRIVATE "${VENDOR_DIR}/quickmenureborn")
-  endif()
   target_include_directories("${test_name}" PRIVATE "${fff_SOURCE_DIR}")
   target_compile_options("${test_name}" PRIVATE "-idirafter" "$ENV{VITASDK}/arm-vita-eabi/include")
   target_compile_options("${test_name}" PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer)

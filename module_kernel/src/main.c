@@ -22,6 +22,7 @@ this program. If not, see <https://www.gnu.org/licenses/>.
 #include <psp2kern/kernel/modulemgr.h>
 
 #include "bt_event.h"
+#include "connect_queue.h"
 #include "log.h"
 #include "logfile.h"
 #include "umod_callback.h"
@@ -59,6 +60,21 @@ int module_start(SceSize args, const void* argp) {
         return SCE_KERNEL_START_FAILED;
     }
 
+    // Start the serial "connect every paired device" queue worker.
+    ret = cq_start();
+    if (ret < 0) {
+        LOG_ERROR("cq_start returned error 0x%08X", ret);
+        ret = bt_event_stop();
+        if (ret < 0) {
+            LOG_ERROR("bt_event_stop returned error 0x%08X", ret);
+        }
+        ret = umod_cb_stop();
+        if (ret < 0) {
+            LOG_ERROR("umod_cb_stop returned error 0x%08X", ret);
+        }
+        return SCE_KERNEL_START_FAILED;
+    }
+
     LOG_INFO("Started");
 
     return SCE_KERNEL_START_SUCCESS;
@@ -79,8 +95,15 @@ int module_stop(SceSize args, const void* argp) {
 
     LOG_INFO("Stopping");
 
+    // Stop the connect queue worker before the bluetooth event thread it depends on.
+    int ret = cq_stop();
+    if (ret < 0) {
+        LOG_ERROR("cq_stop returned error 0x%08X", ret);
+        failed = true;
+    }
+
     // Stop system blueooth event listener thread.
-    int ret = bt_event_stop();
+    ret = bt_event_stop();
     if (ret < 0) {
         LOG_ERROR("bt_event_stop returned error 0x%08X", ret);
         failed = true;

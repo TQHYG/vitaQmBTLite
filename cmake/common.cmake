@@ -20,11 +20,16 @@ endfunction()
 function(common_compile_options target)
   target_compile_options("${target}" PRIVATE
     -Wall
+    $<$<COMPILE_LANGUAGE:C>:-Werror=strict-prototypes>
     -Werror=format-security
-    -Werror=strict-prototypes
     -Werror=unused-function
     -Wformat=2
     -ffile-prefix-map=${CMAKE_CURRENT_SOURCE_DIR}/src/=
+  )
+  # The PAF component requires RTTI and exceptions to be off; keep user code consistent with it.
+  target_compile_options("${target}" PRIVATE
+    $<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions>
+    $<$<COMPILE_LANGUAGE:CXX>:-fno-rtti>
   )
 endfunction()
 

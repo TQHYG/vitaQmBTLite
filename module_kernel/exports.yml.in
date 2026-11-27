@@ -14,6 +14,10 @@
         - kvqmbt_disconnect_device
         - kvqmbt_get_paired_devices
         - kvqmbt_bluetooth_state
+        - kvqmbt_queue_start
+        - kvqmbt_queue_cancel
+        - kvqmbt_queue_status
+        - kvqmbt_queue_state
         - kvqmbt_read_event
         - kvqmbt_get_wrapped_event_flag
         - kvqmbt_unwrap_event_flag

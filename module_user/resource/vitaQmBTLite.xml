@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Row injected into the PS Vita Quick Menu, between the quick setting tiles and the brightness
+  slidebar. Native look comes from the system's `_common_*` textures/styles; only the small
+  bluetooth glyph is ours.
+
+  Widget ids here must match the constants in src/quickmenu_row.cpp.
+-->
+<resource version="0.1" type="normal" id="vitaQmBTLite_ui">
+    <pagetable/>
+
+    <templatetable>
+        <template fast_open="1" id="vqmbt_row_template">
+            <plane style="style_row" id="vqmbt_row">
+                <layout_hint size="835,64" pos="0,0"/>
+
+                <plane style="style_icon" id="vqmbt_icon">
+                    <layout_hint align="1,1" anchor="1,1" size="44,44" pos="16,0"/>
+                    <plane style="style_icon_image" id="vqmbt_icon_image">
+                        <layout_hint size="44,44"/>
+                    </plane>
+                </plane>
+
+                <text style="style_title" id="vqmbt_title">
+                    <layout_hint align="1,1" anchor="1,1" size="480,30" pos="70,13"/>
+                </text>
+
+                <text style="style_status" id="vqmbt_status">
+                    <layout_hint align="1,1" anchor="1,1" size="480,24" pos="70,-15"/>
+                </text>
+
+                <image_button style="style_button" id="vqmbt_button">
+                    <layout_hint align="2,1" anchor="2,1" size="240,44" pos="-16,0"/>
+                    <text style="style_button_text" id="vqmbt_button_text">
+                        <layout_hint align="1,1" anchor="1,1" size="220,44" pos="0,0"/>
+                    </text>
+                </image_button>
+            </plane>
+        </template>
+    </templatetable>
+
+    <styletable>
+        <!-- Transparent container: the Quick Menu box supplies the background. -->
+        <style_plane color="0,0,0,0" planeobj="row_obj" id="style_row">
+            <planeobj id="row_obj"/>
+        </style_plane>
+
+        <style_plane color="0,0,0,0" planeobj="icon_obj" id="style_icon">
+            <planeobj id="icon_obj"/>
+        </style_plane>
+
+        <style_plane color="0,0,0,0" planeobj="icon_image_obj" id="style_icon_image">
+            <planeobj texture0="texture_bt" id="icon_image_obj"/>
+        </style_plane>
+
+        <style_text textobj="title_obj" id="style_title">
+            <textobj font_size="26" align_x="0" align_y="1" line_pitch="30" ellipsis="1" color="1,1,1,1" id="title_obj"/>
+        </style_text>
+
+        <style_text textobj="status_obj" id="style_status">
+            <textobj font_size="20" align_x="0" align_y="1" line_pitch="24" ellipsis="1" color="0.78,0.82,0.88,1"
+                     id="status_obj"/>
+        </style_text>
+
+        <!-- Same material as the settings list rows, so the button matches the system buttons. -->
+        <style_image_button bg_obj="button_bg_obj" glow_obj="button_glow_obj" id="style_button">
+            <planeobj texture0="_common_texture_list_70px" color="1,1,1,0.28" id="button_bg_obj"/>
+            <planeobj texture0="_common_texture_list_glow_70px" blend="2" id="button_glow_obj"/>
+        </style_image_button>
+
+        <style_text textobj="button_text_obj" id="style_button_text">
+            <textobj font_size="22" align_x="1" align_y="1" line_pitch="28" ellipsis="1" color="1,1,1,1"
+                     id="button_text_obj"/>
+        </style_text>
+    </styletable>
+
+    <stringtable/>
+
+    <texturetable>
+        <texture src="texture/bt.png" compress="on" id="texture_bt" type="texture/png"/>
+    </texturetable>
+</resource>

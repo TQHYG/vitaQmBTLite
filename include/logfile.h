@@ -22,18 +22,15 @@ this program. If not, see <https://www.gnu.org/licenses/>.
 #ifndef LOGFILE_H
 #define LOGFILE_H
 
-#define SCE_ERROR_ERRNO_EEXIST 0x80010011
-
-#define LOGFILE_DIR_PARENT "ux0:" PROJECT_NAME
-#define LOGFILE_DIR LOGFILE_DIR_PARENT "/logs/"
-#define LOGFILE_FILENAME_FORMAT PROJECT_NAME "-%04d%02d%02d.log"
+// Single log file, no directories. Only written by diagnostic (debug) builds.
+#define LOGFILE_PATH "ux0:data/" PROJECT_NAME ".log"
 
 #define LOGFILE_LINE_BUFFER 512
 
 #ifndef NDEBUG
-#define LOG_MESSAGE_TO_FILE(y, m, d, fmt, ...) logfile_write_line(y, m, d, fmt, ##__VA_ARGS__)
+#define LOG_MESSAGE_TO_FILE(fmt, ...) logfile_write_line(fmt, ##__VA_ARGS__)
 #else
-#define LOG_MESSAGE_TO_FILE(y, m, d, fmt, ...) ((void)0)
+#define LOG_MESSAGE_TO_FILE(fmt, ...) ((void)0)
 #endif  // NDEBUG
 
 #endif  // LOGFILE_H

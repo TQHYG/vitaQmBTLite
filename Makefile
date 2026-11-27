@@ -1,17 +1,17 @@
 .DEFAULT_GOAL := help
-PROJECT_NAME := vitaQmBluetooth
+PROJECT_NAME := vitaQmBTLite
 
 ## Build
 
 build-%/compile_commands.json: FIRST_DIR = $(firstword $(subst /, ,$@))
 build-%/compile_commands.json: CMAKE_BUILD_TYPE = $(if $(filter build-release,$(FIRST_DIR)),Release,Debug)
 build-%/compile_commands.json: EXTRA_CMAKE_ARGS ?=
-build-%/compile_commands.json: CMakeLists.txt $(wildcard */CMakeLists.txt cmake/*.cmake)
+build-%/compile_commands.json: CMakeLists.txt $(wildcard */CMakeLists.txt */*/CMakeLists.txt cmake/*.cmake)
 	cmake -B $(FIRST_DIR) -DCMAKE_BUILD_TYPE=$(CMAKE_BUILD_TYPE) $(EXTRA_CMAKE_ARGS)
 
-DEBUG_TARGETS := build-debug/module_user/$(PROJECT_NAME).suprx build-debug/module_kernel/$(PROJECT_NAME).skprx
-RELEASE_TARGETS := build-release/module_user/$(PROJECT_NAME).suprx build-release/module_kernel/$(PROJECT_NAME).skprx
-BUILD_SRC_FILES = $(wildcard include/* module_*/* module_*/*/* module_*/*/*/* module_*/*/*/*/*)
+DEBUG_TARGETS := build-debug/module_user/$(PROJECT_NAME).suprx build-debug/module_kernel/$(PROJECT_NAME).skprx build-debug/module_user/$(PROJECT_NAME).rco
+RELEASE_TARGETS := build-release/module_user/$(PROJECT_NAME).suprx build-release/module_kernel/$(PROJECT_NAME).skprx build-release/module_user/$(PROJECT_NAME).rco
+BUILD_SRC_FILES = $(wildcard include/* module_*/* module_*/*/* module_*/*/*/* module_*/*/*/*/* third_party/*/*)
 
 $(DEBUG_TARGETS): build-debug/compile_commands.json
 $(RELEASE_TARGETS): build-release/compile_commands.json
@@ -22,26 +22,22 @@ $(DEBUG_TARGETS) $(RELEASE_TARGETS): $(BUILD_SRC_FILES)
 build: _HELP = Build debug and release plugins
 build: $(DEBUG_TARGETS) $(RELEASE_TARGETS)
 
+.PHONY: rco
+rco: _HELP = Regenerate module_user/resource/$(PROJECT_NAME).rco from its xml (needs a host toolchain)
+rco:
+	bash tools/build_rco.sh
+
 ## PS Vita
 
-.PHONY: deploy-init
-deploy-init: _HELP = Deploy the plugin's dependencies to the PS Vita (requires vitacompanion)
-deploy-init:
-ifndef PSVITA_IP
-	$(error PSVITA_IP is not set. Install https://github.com/devnoname120/vitacompanion on the Vita and set PSVITA_IP.")
-endif
-	curl -T redist/quickmenureborn/QuickMenuReborn.suprx "ftp://$(PSVITA_IP):1337/ur0:/tai/"
-	lftp -p 1337 "$(PSVITA_IP)" -e "mkdir -f /ur0:/QuickMenuReborn; bye"
-	curl -T redist/quickmenureborn/qmr_plugin.rco "ftp://$(PSVITA_IP):1337/ur0:/QuickMenuReborn/"
-
 .PHONY: deploy
-deploy: _HELP = Deploy plugin to the PS Vita (requires vitacompanion)
+_deploy: _HELP = Deploy plugin to the PS Vita (requires vitacompanion)
 deploy: $(DEBUG_TARGETS)
 ifndef PSVITA_IP
 	$(error PSVITA_IP is not set. Install https://github.com/devnoname120/vitacompanion on the Vita and set PSVITA_IP.")
 endif
-	curl -T $(<) "ftp://$(PSVITA_IP):1337/ur0:/QuickMenuReborn/"
-	curl -T $(word 2,$^) "ftp://$(PSVITA_IP):1337/ur0:/tai/"
+	curl -T build-debug/module_user/$(PROJECT_NAME).suprx "ftp://$(PSVITA_IP):1337/ur0:/tai/"
+	curl -T build-debug/module_kernel/$(PROJECT_NAME).skprx "ftp://$(PSVITA_IP):1337/ur0:/tai/"
+	curl -T build-debug/module_user/$(PROJECT_NAME).rco "ftp://$(PSVITA_IP):1337/ur0:/tai/"
 	echo screen on |nc -v "$(PSVITA_IP)" 1338
 
 .PHONY: reboot
@@ -64,19 +60,18 @@ endif
 	wget --quiet -P $(@) -nH --cut-dirs=3 --mirror "ftp://$(PSVITA_IP):1337/ux0:/picture/SCREENSHOT/*.png"
 
 .PHONY: fetch-logs
-fetch-logs: _HELP = Download project log files (requires vitacompanion)
+fetch-logs: _HELP = Download the plugin's log file (requires vitacompanion)
 fetch-logs:
 ifndef PSVITA_IP
 	$(error PSVITA_IP is not set. Install https://github.com/devnoname120/vitacompanion on the Vita and set PSVITA_IP.")
 endif
-	wget --quiet -P $(@) -nH --cut-dirs=3 --mirror "ftp://$(PSVITA_IP):1337/ux0:/$(PROJECT_NAME)/logs/*.log"
+	wget --quiet -P $(@) -nH --cut-dirs=1 --mirror "ftp://$(PSVITA_IP):1337/ux0:/data/$(PROJECT_NAME).log"
 
-.PHONY: tail-todays-log
-tail-todays-log: _HELP = Print the last $NUMLINES in today's log file (calls fetch-logs)
-tail-todays-log: NUMLINES = 50
-tail-todays-log: DATE = $(shell date +%Y%m%d)
-tail-todays-log: fetch-logs
-	tail -n$(NUMLINES) $(<)/$(PROJECT_NAME)-$(DATE).log
+.PHONY: tail-log
+tail-log: _HELP = Print the last $NUMLINES lines of the plugin's log file (calls fetch-logs)
+tail-log: NUMLINES = 50
+tail-log: fetch-logs
+	tail -n$(NUMLINES) "$(@)/$(PROJECT_NAME).log"
 
 .PHONY: recv-logs
 recv-logs: _HELP = Listen for logs sent from the PS Vita, print to stdout (use with Cat-A-Log)
@@ -85,11 +80,12 @@ recv-logs:
 
 ## Testing
 
-build-test/compile_commands.json: EXTRA_CMAKE_ARGS = -DCMAKE_C_COMPILER=clang -DUNIT_TESTING=ON
+build-test/compile_commands.json: EXTRA_CMAKE_ARGS = -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DUNIT_TESTING=ON
 
 BUILD_TEST_FILES = $(wildcard tests/* tests/*/* tests/*/*/* tests/*/*/*/*)
 LINT_FORMAT_EXTS := %.c %.cpp %.h %.h.in
-LINT_FORMAT_FILES_SRC = $(filter $(LINT_FORMAT_EXTS),$(BUILD_SRC_FILES))
+LINT_SRC_FILES = $(filter-out third_party/%,$(BUILD_SRC_FILES))
+LINT_FORMAT_FILES_SRC = $(filter $(LINT_FORMAT_EXTS),$(LINT_SRC_FILES))
 LINT_FORMAT_FILES_TESTS = $(filter $(LINT_FORMAT_EXTS),$(BUILD_TEST_FILES))
 
 .PHONY: lint

@@ -32,6 +32,11 @@ this program. If not, see <https://www.gnu.org/licenses/>.
 #define VQMBT_SCE_DEVICE_NAME_MAX 0x79
 
 /**
+ * Value returned by ksceBtGetConfiguration() when the bluetooth subsystem is enabled.
+ */
+#define VQMBT_SCE_BT_CONFIGURATION_ENABLED 0x9
+
+/**
  * Device state returned by ksceBtGetConnectingInfo().
  */
 typedef enum VqmbtInferredDevState : int {

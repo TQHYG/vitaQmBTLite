@@ -1,45 +1,98 @@
-# vitaQmBluetooth
+# vitaQmBTLite
 
-Reconnect bluetooth devices from the [quick menu](https://manuals.playstation.net/document/gb/psvita/basic/menu.html) without
-needing to open the Settings app.
+A minimal, standalone Bluetooth quick-control for the PS Vita **Quick Menu**: one native-looking row,
+between the quick setting tiles (airplane mode / Wi-Fi / Bluetooth) and the brightness slidebar, that
+shows what is connected and can reconnect every paired device with a single tap.
 
-I developed this plugin because I was tired of having to close RetroArch to reconnect my AirPods Pro 1 headphones. This
-plugin got me to finally ditch my wired headphones for my PS Vita when I'm on a flight.
-
-![Screenshot](example.png?raw=true "Screenshot")
+No [QuickMenuReborn](https://github.com/Ibrahim778/QuickMenuReborn) dependency, no extra plugin
+pages: the row is injected straight into the shell's own Quick Menu box, so scrolling, focus and
+theming behave exactly like the built-in rows. Coexists with QuickMenuPlus and PSVshellPlus.
 
 > [!TIP]
-> In case you didn't know, you can open the quick menu by holding down the **PS Button** on your PS Vita or PSTV's DS3. With
-> the plugin installed you can scroll to the bottom to see the new "Bluetooth Devices" section.
+> Hold the **PS Button** to open the Quick Menu. The new "Bluetooth Devices" row sits right above the
+> brightness slider.
+
+## Features
+
+- **Connection status at a glance**: `Not connected`, `Not connected (3 paired)`, `Connected: AirPods Pro`,
+  `Connected: AirPods Pro (+1)`.
+- **Connect all**: queues every paired, currently disconnected device. The queue runs on a kernel thread,
+  one device at a time (the Bluetooth stack only accepts one host-initiated connection), and keeps going
+  after you close the Quick Menu and go back to your game.
+- **Native look**: the button uses the system list material; the labels use the system font. Only the
+  small Bluetooth glyph is bundled with the plugin.
+- **Fail-safe**: if anything goes wrong (unsupported firmware, missing resource file, hook refused) the
+  plugin logs it and leaves the Quick Menu untouched.
+- **Localized**: English, Japanese, Simplified Chinese, Traditional Chinese (everything else falls back to
+  English), following the system language.
 
 ## Install
 
-Download the files for the latest version from the releases page: https://github.com/Robpol86/vitaQmBluetooth/releases/latest
+Download the files for the latest version from the releases page:
+https://github.com/TQHYG/vitaQmBTLite/releases/latest
 
 <!-- INSTALL-BEGIN -->
 
-Upload the four files to your PS Vita to the following locations:
+Upload the three files to your PS Vita:
 
-| File                  | Vita Folder            |
-| --------------------- | ---------------------- |
-| vitaQmBluetooth.skprx | `ur0:tai/`             |
-| QuickMenuReborn.suprx | `ur0:tai/`             |
-| vitaQmBluetooth.suprx | `ur0:QuickMenuReborn/` |
-| qmr_plugin.rco        | `ur0:QuickMenuReborn/` |
+| File                | Vita Folder |
+| ------------------- | ----------- |
+| vitaQmBTLite.skprx  | `ur0:tai/`  |
+| vitaQmBTLite.suprx  | `ur0:tai/`  |
+| vitaQmBTLite.rco    | `ur0:tai/`  |
 
 Then add this to your taiHEN config file (typically `ur0:tai/config.txt`):
 
 ```
 *KERNEL
-ur0:tai/vitaQmBluetooth.skprx
+ur0:tai/vitaQmBTLite.skprx
+
 *main
-ur0:tai/QuickMenuReborn.suprx
+ur0:tai/vitaQmBTLite.suprx
 ```
 
 Then reboot the PS Vita.
 
 <!-- INSTALL-END -->
 
+If SceShell fails to start with the plugin enabled, hold **L** during boot to bypass taiHEN plugins and
+remove the two lines from `config.txt`.
+
+## Downloads
+
+Every CI run publishes two builds:
+
+| Build   | Logging                                                  |
+| ------- | -------------------------------------------------------- |
+| release | none                                                     |
+| debug   | writes `ux0:data/vitaQmBTLite.log` (Tsubomi/Cat-A-Log)   |
+
+Use the debug build when reporting a problem; the log contains the firmware NID, the hook address and a
+dump of the Quick Menu box children.
+
+## Build
+
+Requires [VitaSDK](https://vitasdk.org/), CMake 3.28+, Python 3, `patch` and a host C++ compiler.
+
+```sh
+export VITASDK=/path/to/vitasdk
+export PATH="$VITASDK/bin:$PATH"
+make build   # debug + release plugins and the .rco
+make test    # host unit tests (cmocka + fff)
+make lint    # clang-tidy + clang-format
+```
+
+The ScePaf headers and import stubs are generated at build time from
+[GrapheneCt/ScePaf-RE](https://github.com/GrapheneCt/ScePaf-RE) — see
+[`third_party/paf/README.md`](third_party/paf/README.md). The row layout lives in
+`module_user/resource/vitaQmBTLite.xml`; run `make rco` to regenerate the committed
+`vitaQmBTLite.rco` after editing it.
+
 ## Attributions
 
-This plugin uses Ibrahim778's [QuickMenuReborn](https://github.com/Ibrahim778/QuickMenuReborn).
+- [GrapheneCt/ScePaf-RE](https://github.com/GrapheneCt/ScePaf-RE) — the ScePaf reverse engineering
+  headers and NID database the UI is built on.
+- [Princess-of-Sleeping](https://github.com/Princess-of-Sleeping) — `vitasdk-paf-component` (the VitaSDK
+  compatibility patch for those headers) and `psp2cxml-tool` (resource compiler).
+- [Robpol86/vitaQmBluetooth](https://github.com/Robpol86/vitaQmBluetooth) — the kernel-side Bluetooth
+  driver layer this plugin started from.

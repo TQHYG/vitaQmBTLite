@@ -43,3 +43,6 @@
 # Robpol86
 build-*/
 fetch-*/
+
+# Host tools built on demand by `make rco`
+build-tools/

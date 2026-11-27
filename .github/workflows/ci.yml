@@ -57,7 +57,9 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: release
-          path: build-release/module_*/*.s?prx
+          path: |
+            build-release/module_*/*.s?prx
+            build-release/module_user/*.rco
           if-no-files-found: error
 
       - name: Upload debug artifact
@@ -65,5 +67,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: debug
-          path: build-debug/module_*/*.s?prx
+          path: |
+            build-debug/module_*/*.s?prx
+            build-debug/module_user/*.rco
           if-no-files-found: error

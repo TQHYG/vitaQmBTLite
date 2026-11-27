@@ -1,6 +1,7 @@
 /*
-This file is part of vitaQmBluetooth.
+This file is part of vitaQmBTLite.
 Copyright © 2026 Robpol86
+Copyright © 2026 TQHYG
 
 This program is free software: you can redistribute it and/or modify it under
 the terms of the GNU General Public License as published by the Free Software
@@ -31,7 +32,59 @@ this program. If not, see <https://www.gnu.org/licenses/>.
 #include "log.h"
 #include "vqmbt.h"
 
-static SceBtRegisteredInfo paired_devices[VQMBT_MAX_DEVICES];  // TODO locking/semaphore?
+static SceBtRegisteredInfo paired_devices[VQMBT_MAX_DEVICES];
+
+/**
+ * Split the 6 raw MAC bytes of a registered device into the two integers the bluetooth API uses.
+ *
+ * @param sce_dev Kernel-side registration record.
+ * @param mac0 Receives the first four bytes (little endian).
+ * @param mac1 Receives the last two bytes (little endian).
+ */
+static void split_mac(const SceBtRegisteredInfo* sce_dev, unsigned int* mac0, unsigned int* mac1) {
+    const unsigned char* mac = (const unsigned char*)&sce_dev->mac;
+    *mac0 = ((unsigned int)mac[3] << 24) | ((unsigned int)mac[2] << 16) | ((unsigned int)mac[1] << 8) | mac[0];
+    *mac1 = ((unsigned int)mac[5] << 8) | mac[4];
+}
+
+/**
+ * Snapshot of every paired device, filled in kernel space.
+ *
+ * Shared by the syscalls below and by connect_queue.c, which needs the same data without a
+ * kernel/user copy.
+ *
+ * @param info Kernel-space array to fill.
+ * @param capacity Capacity of the array, in records.
+ * @return Number of records written on success, or a negative error code on failure.
+ */
+int kvqmbt_internal_scan(VqmbtDeviceInfo* info, int capacity) {
+    // Zero the kernel-side array to prevent ghost data.
+    memset(paired_devices, 0, sizeof(paired_devices));
+
+    // Populate the file-scoped array with all currently paired devices.
+    int count = ksceBtGetRegisteredInfo(0, 0, paired_devices, capacity);
+    if (count < 0) {
+        LOG_ERROR("ksceBtGetRegisteredInfo returned error 0x%08X", count);
+        return VQMBT_ERROR_KERNEL_SIDE;
+    }
+    LOG_DEBUG(0, "ksceBtGetRegisteredInfo returned count=%d capacity=%d", count, capacity);
+
+    // Fill each record.
+    for (int idx = 0; idx < count; idx++) {
+        const SceBtRegisteredInfo* sce_dev = &paired_devices[idx];
+
+        memset(&info[idx], 0, sizeof(info[idx]));
+        strncpy(info[idx].name, sce_dev->name, sizeof(info[idx].name) - 1);
+        info[idx].name[sizeof(info[idx].name) - 1] = '\0';
+        split_mac(sce_dev, &info[idx].mac0, &info[idx].mac1);
+        info[idx].state = ksceBtGetConnectingInfo(info[idx].mac0, info[idx].mac1);
+
+        LOG_DEBUG(0, "idx=%d name=\"%s\" mac0=0x%08X mac1=0x%08X state=%d", idx, info[idx].name, info[idx].mac0,
+                  info[idx].mac1, info[idx].state);
+    }
+
+    return count;
+}
 
 /**
  * Return the connection state of the device.
@@ -89,11 +142,8 @@ int kvqmbt_disconnect_device(unsigned int mac0, unsigned int mac1) {
         return 0;
     }
 
-    switch (ret) {
-        default:
-            LOG_ERROR("ksceBtStartDisconnect(mac0=%08X, mac1=%08X) returned error 0x%08X", mac0, mac1, ret);
-            return ret;
-    }
+    LOG_ERROR("ksceBtStartDisconnect(mac0=%08X, mac1=%08X) returned error 0x%08X", mac0, mac1, ret);
+    return ret;
 }
 
 /**
@@ -110,54 +160,16 @@ int kvqmbt_get_paired_devices(VqmbtDeviceInfo* info, int info_size) {
         return VQMBT_ERROR_INVALID_ARGUMENT;
     }
 
-    // Zero the kernel-side array to prevent ghost data.
-    memset(paired_devices, 0, sizeof(paired_devices));
-
-    // Populate file-scoped array with all currently paired devices.
-    int count = ksceBtGetRegisteredInfo(0, 0, paired_devices, info_size);
+    // Build the records in kernel space first.
+    VqmbtDeviceInfo devices[VQMBT_MAX_DEVICES];
+    int count = kvqmbt_internal_scan(devices, info_size);
     if (count < 0) {
-        LOG_ERROR("ksceBtGetRegisteredInfo returned error 0x%08X", count);
-        return VQMBT_ERROR_KERNEL_SIDE;
+        return count;
     }
-    LOG_DEBUG(0, "ksceBtGetRegisteredInfo returned count=%d info_size=%d max=%d", count, info_size, VQMBT_MAX_DEVICES);
 
     // Copy each record across the kernel/user boundary.
-    VqmbtInferredDevState state = 0;
     for (int idx = 0; idx < count; idx++) {
-        // Initialize user side.
-        VqmbtDeviceInfo dev = {0};
-
-        // Get kernel side.
-        SceBtRegisteredInfo* sceDev = &paired_devices[idx];
-        const unsigned char* mac = (const unsigned char*)&sceDev->mac;
-        LOG_DEBUG(0, "idx=%d name=\"%s\" mac=%02X:%02X:%02X:%02X:%02X:%02X class=0x%08X vid=0x%04X pid=0x%04X", idx,
-                  sceDev->name, mac[0], mac[1], mac[2], mac[3], mac[4], mac[5], sceDev->bt_class, sceDev->vid,
-                  sceDev->pid);
-        LOG_DEBUG(0, "      unk0=0x%04X unk1=0x%08X unk2=0x%08X unk3=0x%08X unk4=0x%08X", sceDev->unk0, sceDev->unk1,
-                  sceDev->unk2, sceDev->unk3, sceDev->unk4);
-        for (int row = 0; row < 0x60; row += 16) {
-            LOG_DEBUG(
-                10000,
-                "      unk5[0x%02X]=%02X %02X %02X %02X %02X %02X %02X %02X %02X %02X %02X %02X %02X %02X %02X %02X", row,
-                sceDev->unk5[row + 0], sceDev->unk5[row + 1], sceDev->unk5[row + 2], sceDev->unk5[row + 3],
-                sceDev->unk5[row + 4], sceDev->unk5[row + 5], sceDev->unk5[row + 6], sceDev->unk5[row + 7],
-                sceDev->unk5[row + 8], sceDev->unk5[row + 9], sceDev->unk5[row + 10], sceDev->unk5[row + 11],
-                sceDev->unk5[row + 12], sceDev->unk5[row + 13], sceDev->unk5[row + 14], sceDev->unk5[row + 15]);
-        }
-
-        // Set name and uint macs.
-        strncpy(dev.name, sceDev->name, sizeof(dev.name) - 1);
-        dev.name[sizeof(dev.name) - 1] = '\0';
-        dev.mac0 = ((unsigned int)mac[3] << 24) | ((unsigned int)mac[2] << 16) | ((unsigned int)mac[1] << 8) | mac[0];
-        dev.mac1 = ((unsigned int)mac[5] << 8) | mac[4];
-
-        // Get/set state.
-        state = ksceBtGetConnectingInfo(dev.mac0, dev.mac1);
-        LOG_DEBUG(0, "ksceBtGetConnectingInfo(mac0=%08X, mac1=%08X) returned state=%d", dev.mac0, dev.mac1, state);
-        dev.state = state;
-
-        // Export to user space.
-        int ret = ksceKernelCopyToUser(&info[idx], &dev, sizeof(dev));
+        int ret = ksceKernelCopyToUser(&info[idx], &devices[idx], sizeof(devices[idx]));
         if (ret < 0) {
             LOG_ERROR("ksceKernelCopyToUser failed at index %d: 0x%08X", idx, ret);
             return VQMBT_ERROR_KERNEL_SIDE;
@@ -176,5 +188,5 @@ bool kvqmbt_bluetooth_state(void) {
     int state = ksceBtGetConfiguration();
     LOG_DEBUG(0, "ksceBtGetConfiguration returned state=0x%08X", state);
 
-    return state == 0x9;
+    return (bool)(state == VQMBT_SCE_BT_CONFIGURATION_ENABLED);
 }

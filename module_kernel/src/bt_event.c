@@ -155,8 +155,9 @@ SceBtEvent: id=0x05 unk1=0x04 unk3=0x00000000 mac0=0xF26B3406 mac1=0x0000708C un
 #include <psp2kern/kernel/threadmgr.h>
 #include <stdbool.h>
 
+#include "bt_const.h"
+#include "connect_queue.h"
 #include "log.h"
-#include "sce_const.h"
 #include "umod_callback.h"
 #include "vqmbt.h"
 
@@ -201,6 +202,9 @@ static void handle_event(const SceBtEvent* event) {
         }
     }
 #endif  // NDEBUG
+
+    // Let the serial connect queue observe the event before it is dispatched below.
+    cq_on_bt_event(event);
 
     // Handle events.
     switch (event->id) {
@@ -290,6 +294,7 @@ static void handle_event(const SceBtEvent* event) {
                     break;
                 case 0x20:
                     LOG_DEBUG(0, INDENT "Bluetooth turned off");
+                    cq_abort();
                     umod_cb_emit_event(&(VqmbtEvent){.id = VQMBT_EVENT_BLUETOOTH_DISABLED});
                     break;
                 default:

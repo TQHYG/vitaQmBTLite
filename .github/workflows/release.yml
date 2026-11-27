@@ -22,10 +22,9 @@ on:
 env:
   NEW_TAG: "v${{ inputs.release_version }}"
   RELEASE_FILES: |
-    release/module_kernel/vitaQmBluetooth.skprx
-    release/module_user/vitaQmBluetooth.suprx
-    redist/quickmenureborn/QuickMenuReborn.suprx
-    redist/quickmenureborn/qmr_plugin.rco
+    release/module_kernel/vitaQmBTLite.skprx
+    release/module_user/vitaQmBTLite.suprx
+    release/module_user/vitaQmBTLite.rco
 
 
 jobs:
