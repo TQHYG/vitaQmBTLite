@@ -28,15 +28,21 @@ if(NOT EXISTS "${RESOURCE_RCO}")
 endif()
 
 # Variants let one build be bisected on hardware (see module_user/src/main.c):
-#   0 = module_start diagnostics only, 1 = + delayed thread, 2 = + polling and the Quick Menu row.
+#   0 = module_start diagnostics only, 1 = + worker thread (no PAF), 2 = + Quick Menu row.
 # Variant 2 is the plugin; 0 and 1 exist only in diagnostic (debug) builds.
-set(MODULE_VARIANTS 2)
+# The reorder build also moves the row in front of the brightness slidebar, which pokes at SceShell's
+# child list; it is a separate artifact so the plain build stays as close to "PAF only" as possible.
+set(MODULE_BUILDS "2:0")
 if(NOT CMAKE_BUILD_TYPE STREQUAL "Release")
-  set(MODULE_VARIANTS 0 1 2)
+  set(MODULE_BUILDS "0:0" "1:0" "2:0" "2:1")
 endif()
 
-foreach(variant IN LISTS MODULE_VARIANTS)
-  set(target "${MODULE_NAME}_v${variant}")
+foreach(build IN LISTS MODULE_BUILDS)
+  string(REPLACE ":" ";" build_parts "${build}")
+  list(GET build_parts 0 variant)
+  list(GET build_parts 1 reorder)
+
+  set(target "${MODULE_NAME}_v${variant}_r${reorder}")
 
   add_executable("${target}" ${MODULE_SOURCES})
 
@@ -44,6 +50,7 @@ foreach(variant IN LISTS MODULE_VARIANTS)
     ENABLE_VITASDK_BUILD_ASSERT
     VQMBT_TARGET_VITA
     VQMBT_VARIANT=${variant}
+    VQMBT_REORDER_ROW=${reorder}
   )
   common_compile_definitions("${target}")
   common_include_directories("${target}")
@@ -55,6 +62,7 @@ foreach(variant IN LISTS MODULE_VARIANTS)
 
     # SceLibc_stub: not available, use sceClibMemset instead of `= {0}`.
     SceIofilemgr_stub
+    SceAppMgr_stub
     SceKernelModulemgr_stub
     SceKernelThreadMgr_stub
     SceLibKernel_stub
@@ -72,9 +80,13 @@ foreach(variant IN LISTS MODULE_VARIANTS)
   add_dependencies("${target}" paf_stubs)
 
   if(variant EQUAL 2)
-    set(self_name "${PROJECT_NAME}.suprx")
+    if(reorder)
+      set(self_name "${PROJECT_NAME}_reorder.suprx")
+    else()
+      set(self_name "${PROJECT_NAME}.suprx")
+    endif()
   elseif(variant EQUAL 1)
-    set(self_name "${PROJECT_NAME}_boot.suprx")
+    set(self_name "${PROJECT_NAME}_worker.suprx")
   else()
     set(self_name "${PROJECT_NAME}_diag.suprx")
   endif()

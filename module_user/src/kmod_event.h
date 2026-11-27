@@ -28,9 +28,9 @@ this program. If not, see <https://www.gnu.org/licenses/>.
 /**
  * How long the event thread sleeps before touching anything.
  *
- * SceShell must finish booting first: a user thread doing kernel syscalls, file logging or locking a
- * mutex during boot hangs the console at the boot logo. QuickMenuReborn uses a 4 second delay for the
- * same reason; we stay a little above that.
+ * SceShell must finish booting first: juggling kernel objects, log files or bluetooth syscalls from a
+ * second thread while the shell boots hangs the console at the boot logo. QuickMenuReborn uses a 4
+ * second delay for the same reason; we stay a little above that.
  */
 #define KMOD_EVENT_BOOT_DELAY_US (5 * 1000 * 1000)
 
@@ -40,6 +40,14 @@ this program. If not, see <https://www.gnu.org/licenses/>.
 typedef void (*KmeCallback)(void);
 typedef void (*KmeCallbackEvent)(const VqmbtEvent* event);
 
+/**
+ * Start the polling thread.
+ *
+ * @param on_start Called once the boot delay elapsed (may be NULL).
+ * @param on_event_dropped Called when kernel events were dropped (may be NULL).
+ * @param on_event Called per bluetooth event (may be NULL).
+ * @param on_poll Called once per idle cycle (may be NULL).
+ */
 void kmod_event_start(KmeCallback on_start, KmeCallback on_event_dropped, KmeCallbackEvent on_event, KmeCallback on_poll);
 void kmod_event_stop(void);
 

@@ -23,10 +23,21 @@ this program. If not, see <https://www.gnu.org/licenses/>.
 #define QUICKMENU_ROW_H
 
 /**
- * Ask the shell main thread to bring the row in line with the current Quick Menu.
- *
- * Any thread may call this; the PAF work is bounced to the main thread.
+ * One worker-thread iteration. Runs on the polling thread: cheap syscalls and atomics only, never
+ * PAF, never logging. Drives the worker phase machine and refreshes the "overlay is up" flag.
  */
-void quickmenu_row_request_poll(void);
+void quickmenu_row_worker_tick(void);
+
+/**
+ * Whether the frame callback is registered yet (i.e. the shell is up and we are live).
+ *
+ * @return 1 when registered, 0 otherwise.
+ */
+int quickmenu_row_worker_ready(void);
+
+/**
+ * Unregister the per-frame callback. Called on shutdown only.
+ */
+void quickmenu_row_stop(void);
 
 #endif  // QUICKMENU_ROW_H

@@ -7,6 +7,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.0.3] - 2026-08-25
+
+### Fixed
+
+- SceShell no longer dies when the plugin goes live. The worker thread used to build a PAF object
+  (`new paf::common::MainThreadCall(...)`) from a non-main thread; allocating/constructing PAF objects
+  off the shell main thread brings the shell down. (File logging and `ksceKernelCreateUserUid` were
+  red herrings: the release build, which writes no log at all, failed the same way.)
+
+### Changed
+
+- Getting onto the shell main thread now uses `paf::common::MainThreadCallList::Register()` /
+  `Unregister()` -- free functions in a namespace, exported by ScePaf and callable from any thread --
+  the same mechanism other resident SceShell plugins use. The frame callback runs once per frame on the
+  shell main thread and is where every PAF call and every log line happens now.
+- The worker thread only: sleeps 5 s, waits for `ScePaf` and `power_manage_plugin` to become available
+  (`taiGetModuleInfo`), registers the frame callback, then polls `_sceAppMgrGetAppState()` and the
+  kernel event ring buffer, publishing atomics. No PAF, no logging, no allocations.
+- The Quick Menu is only touched while `SceAppMgrAppState::isSystemUiOverlaid` reports an overlay (the
+  quick menu is up), with a 30-frame warm-up after registration, so nothing pokes at widgets during
+  boot.
+- Boot-time logging reduced to a few lines; the full SceShell call-site dump moved to the
+  `_diag` variant.
+
+### Added
+
+- `vitaQmBTLite_reorder.suprx` (debug build only): the same row, additionally relinked in front of the
+  brightness slidebar. Relinking SceShell's child list is the most invasive step, so it ships as a
+  separate artifact until the plain insertion is proven on hardware.
+
 ## [2.0.2] - 2026-08-25
 
 ### Fixed

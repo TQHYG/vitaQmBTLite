@@ -19,14 +19,14 @@ this program. If not, see <https://www.gnu.org/licenses/>.
  * @file
  * @brief Main entrypoint of the user plugin.
  *
- * Nothing here runs during the shell boot except logging and a read-only look at SceShell. The only
- * thread starts by sleeping KMOD_EVENT_BOOT_DELAY_US, and every PAF call happens on the shell main
- * thread afterwards.
+ * module_start only logs and inspects SceShell read-only. The single thread it creates sleeps through
+ * the shell boot and then polls without touching PAF; the Quick Menu work happens in the per-frame
+ * callback that the worker registers on the shell main thread.
  *
  * VQMBT_VARIANT exists so one build can be bisected on hardware:
  *   0: module_start only (log + SceShell diagnostics)
- *   1: + the delayed thread, which just logs that it woke up and exits
- *   2: + kernel event polling and the Quick Menu row (the actual plugin)
+ *   1: + the worker thread (module readiness + appmgr polling, no PAF at all)
+ *   2: + the Quick Menu row (the actual plugin)
  ******************************************************************************/
 
 #include <psp2/kernel/modulemgr.h>
@@ -47,11 +47,6 @@ this program. If not, see <https://www.gnu.org/licenses/>.
 
 #if VQMBT_VARIANT == 2
 /**
- * Called by the kernel event thread once the boot delay elapsed.
- */
-static void on_event_thread_start(void) { LOG_INFO("Boot delay elapsed, plugin is live"); }
-
-/**
  * Called by the kernel event thread for every bluetooth event.
  *
  * Only touches an atomic flag: this is not the main thread.
@@ -69,25 +64,17 @@ static void on_event(const VqmbtEvent* event) {
 static void on_event_dropped(void) { bt_state_mark_dirty(); }
 
 /**
- * Called by the kernel event thread once per idle cycle.
+ * Called by the kernel event thread once per idle cycle (not the main thread, so: no logging, no PAF
+ * widgets).
  */
-static void on_poll(void) { quickmenu_row_request_poll(); }
+static void on_poll(void) { quickmenu_row_worker_tick(); }
 #endif  // VQMBT_VARIANT == 2
 
 #if VQMBT_VARIANT == 1
 /**
- * Thread used by the "boot delay" variant: proves that a sleeping thread is harmless.
- *
- * @return Success always.
+ * Called by the kernel event thread once per idle cycle: exercises the same worker path without PAF.
  */
-static int boot_variant_thread(SceSize args, void* argp) {
-    (void)args;
-    (void)argp;
-
-    sceKernelDelayThread(KMOD_EVENT_BOOT_DELAY_US);
-    LOG_INFO("Boot delay elapsed (variant 1), thread exiting");
-    return 0;
-}
+static void on_poll_worker_only(void) { quickmenu_row_worker_tick(); }
 #endif  // VQMBT_VARIANT == 1
 
 /**
@@ -106,25 +93,19 @@ int module_start(SceSize args, const void* argp) {
     logfile_init();
     LOG_INFO("Starting (ABI %d, variant %d)", VQMBT_ABI_VERSION, VQMBT_VARIANT);
 
+#if VQMBT_VARIANT == 0
     int ret = sce_shell_inspect();
     if (ret < 0) {
         LOG_ERROR("sce_shell_inspect returned error 0x%08X", ret);
     }
-
-#if VQMBT_VARIANT >= 2
-    kmod_event_start(on_event_thread_start, on_event_dropped, on_event, on_poll);
-#elif VQMBT_VARIANT == 1
-    SceUID uid = sceKernelCreateThread("vqmbt-boot_variant", boot_variant_thread, 0x96, 0x4000, 0,
-                                       SCE_KERNEL_THREAD_CPU_AFFINITY_MASK_DEFAULT, NULL);
-    if (uid < 0) {
-        LOG_ERROR("sceKernelCreateThread returned error 0x%08X", uid);
-    } else {
-        LOG_INFO("Boot variant thread created (uid=0x%08X)", uid);
-        ret = sceKernelStartThread(uid, 0, NULL);
-        if (ret < 0) {
-            LOG_ERROR("sceKernelStartThread returned error 0x%08X", ret);
-        }
-    }
+#else
+    // Keep the boot-time log to a minimum: one line about the firmware, nothing else.
+    LOG_INFO("SceShell nid/seg0 inspection deferred (see variant 0 for the full dump)");
+#if VQMBT_VARIANT == 2
+    kmod_event_start(NULL, on_event_dropped, on_event, on_poll);
+#else
+    kmod_event_start(NULL, NULL, NULL, on_poll_worker_only);
+#endif
 #endif
 
     LOG_INFO("Started");
@@ -145,7 +126,8 @@ int module_stop(SceSize args, const void* argp) {
 
     LOG_INFO("Stopping");
 
-#if VQMBT_VARIANT >= 2
+#if VQMBT_VARIANT >= 1
+    quickmenu_row_stop();
     kmod_event_stop();
 #endif
 
