@@ -28,20 +28,19 @@ if(NOT EXISTS "${RESOURCE_RCO}")
 endif()
 
 # Variants let one build be bisected on hardware (see module_user/src/main.c):
-#   0 = module_start diagnostics only, 1 = + worker thread (no PAF), 2 = + Quick Menu row.
-# Builds: variant:reorder:geometry-dump
-set(MODULE_BUILDS "2:0:0")
+#   0 = module_start diagnostics only, 2 = the Quick Menu row.
+# Builds: variant:reorder
+set(MODULE_BUILDS "2:0")
 if(NOT CMAKE_BUILD_TYPE STREQUAL "Release")
-  set(MODULE_BUILDS "0:0:0" "2:0:0" "2:0:1" "2:1:0")
+  set(MODULE_BUILDS "0:0" "2:0" "2:1")
 endif()
 
 foreach(build IN LISTS MODULE_BUILDS)
   string(REPLACE ":" ";" build_parts "${build}")
   list(GET build_parts 0 variant)
   list(GET build_parts 1 reorder)
-  list(GET build_parts 2 dump)
 
-  set(target "${MODULE_NAME}_v${variant}_r${reorder}_g${dump}")
+  set(target "${MODULE_NAME}_v${variant}_r${reorder}")
 
   add_executable("${target}" ${MODULE_SOURCES})
 
@@ -50,7 +49,6 @@ foreach(build IN LISTS MODULE_BUILDS)
     VQMBT_TARGET_VITA
     VQMBT_VARIANT=${variant}
     VQMBT_REORDER_ROW=${reorder}
-    VQMBT_DUMP_GEOMETRY=${dump}
   )
   common_compile_definitions("${target}")
   common_include_directories("${target}")
@@ -82,8 +80,6 @@ foreach(build IN LISTS MODULE_BUILDS)
   if(variant EQUAL 2)
     if(reorder)
       set(self_name "${PROJECT_NAME}_reorder.suprx")
-    elseif(dump)
-      set(self_name "${PROJECT_NAME}_dump.suprx")
     else()
       set(self_name "${PROJECT_NAME}.suprx")
     endif()

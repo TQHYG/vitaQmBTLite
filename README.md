@@ -80,9 +80,8 @@ can be bisected on hardware by pointing the config line at one of them:
 | File                        | Boots                                                        |
 | --------------------------- | ------------------------------------------------------------ |
 | `vitaQmBTLite_diag.suprx`   | only the SceShell read-only diagnostics                      |
-| `vitaQmBTLite_worker.suprx` | + the worker thread (module/appmgr polling, no PAF at all)   |
-| `vitaQmBTLite.suprx`        | + the Quick Menu row, appended at the end of the menu        |
-| `vitaQmBTLite_reorder.suprx`| + moves the row in front of the brightness slidebar (PAF SetBehind) |
+| `vitaQmBTLite.suprx`        | the Quick Menu row, appended at the end of the menu           |
+| `vitaQmBTLite_reorder.suprx`| same, plus moving the row in front of the brightness slidebar |
 
 `vitaQmBTLite.skprx` and `vitaQmBTLite.rco` are the same for all variants.
 

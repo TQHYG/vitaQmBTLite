@@ -90,7 +90,15 @@ const char* const ID_ROW = "vqmbt_row";
 const char* const ID_TITLE = "vqmbt_title";
 const char* const ID_STATUS = "vqmbt_status";
 const char* const ID_BUTTON = "vqmbt_button";
-const char* const ID_BUTTON_TEXT = "vqmbt_button_text";
+const char* const ID_BUSY = "vqmbt_busy";
+
+/** System separator plane, as created by PSVshellPlus inside the Quick Menu box. */
+#define SEPARATOR_NAME_ID 0x7AC075F7u
+#define SEPARATOR_STYLE_ID 0x26C7781Eu
+
+/** Size of a Quick Menu separator, in pixels. */
+#define SEPARATOR_WIDTH 835.0F
+#define SEPARATOR_HEIGHT 20.0F
 
 const int LABEL_BUFFER = 128;
 
@@ -465,14 +473,22 @@ void refresh_row(void) {
 
     paf::ui::Widget* button = find_widget(row_widget, ID_BUTTON);
     if (button != NULL) {
+        if (ui_render_button(&view_model, i18n_current_index(), buffer, LABEL_BUFFER) >= 0) {
+            button->SetString(paf::wstring(buffer));
+        }
         // Dim the whole action while it must not react.
         button->SetColor(view_model.button_enabled ? paf::math::v4(1.0F, 1.0F, 1.0F, 1.0F)
                                                    : paf::math::v4(1.0F, 1.0F, 1.0F, 0.4F));
     }
 
-    paf::ui::Widget* button_text = find_widget(row_widget, ID_BUTTON_TEXT);
-    if (button_text != NULL && ui_render_button(&view_model, i18n_current_index(), buffer, LABEL_BUFFER) >= 0) {
-        button_text->SetString(paf::wstring(buffer));
+    // Busy indicator spins only while the queue runs.
+    paf::ui::Widget* busy = find_widget(row_widget, ID_BUSY);
+    if (busy != NULL) {
+        if (view_model.busy) {
+            busy->Show();
+        } else {
+            busy->Hide();
+        }
     }
 }
 
@@ -609,13 +625,45 @@ void move_row_before_slider(paf::ui::Widget* box) {
 #endif  // VQMBT_REORDER_ROW
 
 /**
+ * Create a native Quick Menu separator in front of our row.
+ *
+ * PSVshellPlus creates these with the impose plugin's own separator style, which is what makes them
+ * look identical to the built-in lines:
+ *   imposePlugin->CreateWidget(box, "plane", 0x7AC075F7, 0x26C7781E) + SetSize(835, 20)
+ *
+ * @param box Quick Menu body box.
+ */
+void create_separator(paf::ui::Widget* box) {
+    paf::Plugin* impose = paf::Plugin::Find("impose_plugin");
+    if (impose == NULL) {
+        ROW_LOG("impose_plugin not found, no separator");
+        return;
+    }
+
+    paf::ui::Widget* separator = impose->CreateWidget(box, "plane", paf::IDParam((uint32_t)SEPARATOR_NAME_ID),
+                                                      paf::IDParam((uint32_t)SEPARATOR_STYLE_ID));
+    if (separator == NULL) {
+        ROW_LOG("separator creation failed");
+        return;
+    }
+
+    separator->SetSize(paf::math::v4(SEPARATOR_WIDTH, SEPARATOR_HEIGHT, 0.0F, 0.0F));
+    ROW_LOG("separator created");
+}
+
+/**
  * Create the row inside the Quick Menu box. Main thread only.
+ *
+ * The separator goes in first so the row ends up below it, exactly like PSVshellPlus lays out its
+ * block.
  *
  * @param box Quick Menu body box.
  * @return True on success.
  */
 bool create_row(paf::ui::Widget* box) {
     last_create_attempt = local_frames;
+
+    create_separator(box);
 
     // TemplateOpenParam's constructor is not exported by ScePaf; a zeroed instance is equivalent to
     // "no page event handlers", which is all we need.

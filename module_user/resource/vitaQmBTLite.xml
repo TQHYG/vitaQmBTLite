@@ -3,13 +3,18 @@
   Row injected into the PS Vita Quick Menu, between the quick setting tiles and the brightness
   slidebar.
 
-  Deliberately conservative: every element here is a widget type/style that has already been seen to
-  work inside the Quick Menu. In particular
-    - the action stays an image_button (text widgets did not survive AddEventCallback) with a
-      transparent background, so it inherits the system typography instead of a custom material;
-    - the separator is our own thin coloured plane instead of a system texture, because a system
-      texture that is not resident there is a crash/hang risk;
-    - the icon is a single plane carrying our texture (no nested plane, so no inherited alpha).
+  Layout and materials are copied from GrapheneCt/PSVshellPlus (PSVshellPlus_Shell/RES_RCO/
+  psvshell_plugin.xml), which puts a native-looking block into the same Quick Menu box:
+
+    - the row is a `group` with `layout_hint size="728, 70, 0"`, exactly like the system rows;
+    - an icon is a `plane` carrying a texture with `scale_mode_x/y="1"`, anchored with `anchor="1, 4"`,
+      i.e. left edge, vertically centred;
+    - texts use `align="1, 0"`, `adjust="2, 2"`, `anchor="1, 4"`, so `pos` is relative to the row's
+      left edge and vertical centre;
+    - the action is a native `button` styled with `_common_default_style_button`, which is what gives
+      it the system chrome and font instead of a custom material;
+    - the separator line is not part of this template: it is created at runtime from the impose plugin
+      (see quickmenu_row.cpp), the way PSVshellPlus does it.
 
   Widget ids here must match the constants in src/quickmenu_row.cpp.
 -->
@@ -18,69 +23,46 @@
 
     <templatetable>
         <template fast_open="1" id="vqmbt_row_template">
-            <plane style="style_row" id="vqmbt_row">
-                <layout_hint size="835,64" pos="0,0"/>
+            <group id="vqmbt_row">
+                <layout_hint size="728, 70, 0"/>
 
-                <plane style="style_icon" id="vqmbt_icon">
-                    <layout_hint align="1,1" anchor="1,1" size="44,44" pos="12,0"/>
+                <plane style="style_icon" texture="texture_bt">
+                    <layout_hint anchor="1, 4" pos="0, 0"/>
                 </plane>
 
                 <text style="style_title" id="vqmbt_title">
-                    <layout_hint align="1,1" anchor="1,1" size="420,32" pos="64,14"/>
+                    <layout_hint align="1, 0" adjust="2, 2" anchor="1, 4" pos="44, -11"/>
                 </text>
 
                 <text style="style_status" id="vqmbt_status">
-                    <layout_hint align="1,1" anchor="1,1" size="420,24" pos="64,-16"/>
+                    <layout_hint align="1, 0" adjust="2, 2" anchor="1, 4" pos="44, 12"/>
                 </text>
 
-                <image_button style="style_action" id="vqmbt_button">
-                    <layout_hint align="2,1" anchor="2,1" size="240,48" pos="-8,0"/>
-                    <text style="style_action_text" id="vqmbt_button_text">
-                        <layout_hint align="1,1" anchor="1,1" size="220,40" pos="0,0"/>
-                    </text>
-                </image_button>
+                <button style="_common_default_style_button" id="vqmbt_button" label="">
+                    <layout_hint align="2, 0" size="150, 48" anchor="2, 4" pos="-7, 0"/>
+                </button>
 
-                <plane style="style_separator" id="vqmbt_separator">
-                    <layout_hint align="1,1" anchor="1,1" size="835,2" pos="0,-31"/>
-                </plane>
-            </plane>
+                <busyindicator id="vqmbt_busy">
+                    <layout_hint align="2, 0" size="48, 48" anchor="2, 4" pos="-170, 0"/>
+                </busyindicator>
+            </group>
         </template>
     </templatetable>
 
     <styletable>
-        <!-- Transparent container: the Quick Menu panel supplies the background. -->
-        <style_plane color="0,0,0,0" planeobj="row_obj" id="style_row">
-            <planeobj id="row_obj"/>
-        </style_plane>
-
         <style_plane color="1,1,1,1" planeobj="icon_obj" id="style_icon">
-            <planeobj texture0="texture_bt" id="icon_obj"/>
+            <planeobj scale_mode_x="1" scale_mode_y="1" id="icon_obj"/>
         </style_plane>
 
         <style_text textobj="title_obj" id="style_title">
-            <textobj font_size="26" align_x="1" align_y="1" line_pitch="32" ellipsis="1" color="1,1,1,1"
+            <textobj font_size="24" bold="1" max_line_count="1" align_x="0" align_y="0" color="1,1,1,1"
                      id="title_obj"/>
         </style_text>
 
         <style_text textobj="status_obj" id="style_status">
-            <textobj font_size="20" align_x="1" align_y="1" line_pitch="24" ellipsis="1" color="0.75,0.79,0.86,1"
+            <textobj font_size="19" max_line_count="1" align_x="0" align_y="0" color="0.78,0.82,0.88,1"
                      id="status_obj"/>
         </style_text>
-
-        <!-- Transparent button: keeps native hit handling and text, no custom chrome. -->
-        <style_image_button bg_obj="action_bg_obj" glow_obj="action_glow_obj" id="style_action">
-            <planeobj texture0="_common_texture_transparent" id="action_bg_obj"/>
-            <planeobj texture0="_common_texture_transparent" id="action_glow_obj"/>
-        </style_image_button>
-
-        <style_text textobj="action_text_obj" id="style_action_text">
-            <textobj font_size="24" align_x="2" align_y="1" line_pitch="28" ellipsis="1" color="1,1,1,1"
-                     id="action_text_obj"/>
-        </style_text>
-
-        <style_plane color="1,1,1,0.16" planeobj="separator_obj" id="style_separator">
-            <planeobj id="separator_obj"/>
-        </style_plane>
     </styletable>
 
     <stringtable/>

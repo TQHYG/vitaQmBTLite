@@ -116,6 +116,7 @@ void ui_compute(const UiSnapshot* snapshot, UiViewModel* view_model) {
     view_model->number2 = 0;
     view_model->button_text = I18N_BUTTON_CONNECT;
     view_model->button_enabled = false;
+    view_model->busy = false;
 
     if (!snapshot->bluetooth_on) {
         view_model->status_text = I18N_STATUS_BT_OFF;
@@ -127,6 +128,7 @@ void ui_compute(const UiSnapshot* snapshot, UiViewModel* view_model) {
         view_model->number = snapshot->queue_done;
         view_model->number2 = snapshot->queue_total;
         view_model->button_text = I18N_BUTTON_CONNECTING;
+        view_model->busy = true;
         return;
     }
 

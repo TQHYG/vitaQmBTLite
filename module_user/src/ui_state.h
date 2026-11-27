@@ -60,6 +60,7 @@ typedef struct UiViewModel {
     int number2;               // Second %d argument.
     I18nStringId button_text;  // Button caption.
     bool button_enabled;       // False while bluetooth is off or the queue runs.
+    bool busy;                 // True while the connect queue is walking devices.
 } UiViewModel;
 
 /**

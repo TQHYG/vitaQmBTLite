@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.0.7] - 2026-08-25
+
+### Changed
+
+- The row was rebuilt from GrapheneCt's [PSVshellPlus](https://github.com/GrapheneCt/PSVshellPlus)
+  resource and impose code, which puts a native block into the very same Quick Menu box:
+  - the row is a `group` with `layout_hint size="728, 70, 0"`, like the system rows;
+  - the icon is a single plane carrying our texture with `scale_mode_x/y="1"` and `anchor="1, 4"`, so
+    it lines up with the icons of the built-in rows;
+  - title and status use `align="1, 0" adjust="2, 2" anchor="1, 4"` with `pos` relative to the row's
+    left edge and vertical centre, which is why the status line (previously placed above the row and
+    clipped) is now visible;
+  - the action is a native `button` styled with `_common_default_style_button`, giving it the system
+    chrome and font instead of a custom material;
+  - the separator is created from the impose plugin
+    (`CreateWidget(box, "plane", 0x7AC075F7, 0x26C7781E)` + `SetSize(835, 20)`) exactly like
+    PSVshellPlus does, instead of drawing our own line;
+  - a busy indicator spins while the connect queue runs.
+- The geometry-dump variant is gone: it needed `Widget::GetPos()`, which hung the shell, and it is no
+  longer necessary now that the layout follows a proven reference.
+
 ## [2.0.6] - 2026-08-25
 
 ### Fixed
