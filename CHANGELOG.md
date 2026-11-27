@@ -7,6 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.0.6] - 2026-08-25
+
+### Fixed
+
+- Opening the Quick Menu froze as soon as the row was created. 2.0.5 had put the action label into a
+  plain `text` widget and attached the tap callbacks to it; `Handler::AddEventCallback()` on a text
+  widget is not usable there. The action is an `image_button` again (the widget type that already
+  worked in 2.0.4), with a transparent background so it carries no foreign material.
+- The geometry dump moved out of the normal builds into its own variant: it calls
+  `Widget::GetPos()`/`GetSize()`, and one bad argument there is enough to take the shell down.
+- Repositioning now uses `Widget::SetParent(box, slidebar, flag)`, which is the call that changes a
+  child's position in the parent's child list. Both flag values are tried and the result is verified by
+  index (the log says which one put the row directly in front of the slidebar). `SetBehind()`, used in
+  2.0.5, only affects drawing order: the log showed the row still at #15 with the slidebar at #5.
+
+### Changed
+
+- The separator is our own thin coloured plane instead of the system ruled-line texture, and the icon
+  is a single plane carrying our texture with a white style (no inherited transparency). Both changes
+  remove dependencies on system resources that may not be resident inside the Quick Menu.
+- Debug artifact variants: `vitaQmBTLite.suprx` (plain), `vitaQmBTLite_dump.suprx` (plain + geometry
+  dump), `vitaQmBTLite_reorder.suprx` (plain + SetParent reorder), `vitaQmBTLite_diag.suprx`
+  (module_start only).
+
 ## [2.0.5] - 2026-08-25
 
 ### Fixed

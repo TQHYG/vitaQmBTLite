@@ -90,6 +90,7 @@ const char* const ID_ROW = "vqmbt_row";
 const char* const ID_TITLE = "vqmbt_title";
 const char* const ID_STATUS = "vqmbt_status";
 const char* const ID_BUTTON = "vqmbt_button";
+const char* const ID_BUTTON_TEXT = "vqmbt_button_text";
 
 const int LABEL_BUFFER = 128;
 
@@ -240,6 +241,11 @@ paf::ui::Widget* find_top_level_ancestor(paf::ui::Widget* root, paf::ui::Widget*
     return NULL;
 }
 
+#ifndef VQMBT_DUMP_GEOMETRY
+#define VQMBT_DUMP_GEOMETRY 0
+#endif
+
+#if VQMBT_DUMP_GEOMETRY
 #ifndef NDEBUG
 /**
  * Read one component out of a PAF vector.
@@ -255,14 +261,16 @@ float vec_at(const void* vector, int index) { return reinterpret_cast<const floa
 #endif  // NDEBUG
 
 /**
- * Log a widget and (optionally) its subtree with geometry. Debug builds only.
+ * Log a widget and (optionally) its subtree with geometry.
+ *
+ * Compiled in only for the diagnostic geometry variant: it calls GetPos/GetSize, and one bad argument
+ * there is enough to take the shell down, so it never runs in the normal builds.
  *
  * @param tag Label for the log line.
  * @param widget Widget to dump.
  * @param depth How many levels of children to include.
  */
 void dump_tree(const char* tag, paf::ui::Widget* widget, int depth) {
-#ifndef NDEBUG
     if (widget == NULL) {
         ROW_LOG("%s: <null>", tag);
         return;
@@ -283,12 +291,21 @@ void dump_tree(const char* tag, paf::ui::Widget* widget, int depth) {
         sceClibSnprintf(child_tag, sizeof(child_tag), "%s/%d", tag, idx);
         dump_tree(child_tag, widget->GetChild(idx), depth - 1);
     }
+}
 #else
+/**
+ * Geometry dump stub for builds without it.
+ *
+ * @param tag Unused.
+ * @param widget Unused.
+ * @param depth Unused.
+ */
+void dump_tree(const char* tag, paf::ui::Widget* widget, int depth) {
     (void)tag;
     (void)widget;
     (void)depth;
-#endif  // NDEBUG
 }
+#endif  // VQMBT_DUMP_GEOMETRY
 
 /**
  * Human readable name of a box lookup state.
@@ -448,12 +465,14 @@ void refresh_row(void) {
 
     paf::ui::Widget* button = find_widget(row_widget, ID_BUTTON);
     if (button != NULL) {
-        if (ui_render_button(&view_model, i18n_current_index(), buffer, LABEL_BUFFER) >= 0) {
-            button->SetString(paf::wstring(buffer));
-        }
-        // Dim the action while it must not react.
+        // Dim the whole action while it must not react.
         button->SetColor(view_model.button_enabled ? paf::math::v4(1.0F, 1.0F, 1.0F, 1.0F)
                                                    : paf::math::v4(1.0F, 1.0F, 1.0F, 0.4F));
+    }
+
+    paf::ui::Widget* button_text = find_widget(row_widget, ID_BUTTON_TEXT);
+    if (button_text != NULL && ui_render_button(&view_model, i18n_current_index(), buffer, LABEL_BUFFER) >= 0) {
+        button_text->SetString(paf::wstring(buffer));
     }
 }
 
@@ -531,9 +550,30 @@ bool register_callbacks(void) {
 }
 
 /**
- * Move the row in front of the brightness slidebar using PAF's own sibling reordering.
+ * Index of a widget among the box children, or -1.
  *
- * Only built into the reorder variant.
+ * @param box Container.
+ * @param widget Widget to look for.
+ * @return Index or -1.
+ */
+#if VQMBT_REORDER_ROW
+int32_t child_index(paf::ui::Widget* box, paf::ui::Widget* widget) {
+    const int32_t children = box->GetChildrenNum();
+    for (int32_t idx = 0; idx < children; idx++) {
+        if (box->GetChild(idx) == widget) {
+            return idx;
+        }
+    }
+    return -1;
+}
+#endif  // VQMBT_REORDER_ROW
+
+/**
+ * Move the row in front of the brightness slidebar. Only built into the reorder variant.
+ *
+ * `SetParent(box, sibling, flag)` is the documented way to change a child's position in the parent's
+ * child list; the flag semantics are not documented, so both values are tried and the result is
+ * verified by index before the next one is used.
  *
  * @param box Quick Menu body box.
  */
@@ -551,19 +591,20 @@ void move_row_before_slider(paf::ui::Widget* box) {
         return;
     }
 
-    int32_t ret = row_widget->SetBehind(slider_top);
-    ROW_LOG("SetBehind(slidebar top=%p) returned 0x%08X", (void*)slider_top, ret);
+    const int32_t slider_idx = child_index(box, slider_top);
+    ROW_LOG("slidebar group is box child #%d, row starts at #%d", slider_idx, child_index(box, row_widget));
 
-    // Log the resulting order so a wrong position shows up in the log instead of on screen.
-    const int32_t children = box->GetChildrenNum();
-    for (int32_t idx = 0; idx < children; idx++) {
-        paf::ui::Widget* child = box->GetChild(idx);
-        if (child == row_widget) {
-            ROW_LOG("row is now box child #%d", idx);
-        } else if (child == slider_top) {
-            ROW_LOG("slidebar group is now box child #%d", idx);
+    for (int32_t flag = 0; flag <= 1; flag++) {
+        int32_t ret = row_widget->SetParent(box, slider_top, flag);
+        const int32_t row_idx = child_index(box, row_widget);
+        ROW_LOG("SetParent(flag=%d) returned 0x%08X, row is now #%d", flag, ret, row_idx);
+        if (row_idx >= 0 && row_idx == (slider_idx - 1)) {
+            ROW_LOG("row is placed directly in front of the brightness slidebar");
+            return;
         }
     }
+
+    ROW_LOG("SetParent did not reorder the row; leaving it where it is");
 }
 #endif  // VQMBT_REORDER_ROW
 

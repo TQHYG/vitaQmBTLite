@@ -1,11 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
   Row injected into the PS Vita Quick Menu, between the quick setting tiles and the brightness
-  slidebar. Native look comes from the system's `_common_*` textures/styles; only the small
-  bluetooth glyph is ours.
+  slidebar.
 
-  Layout is deliberately text-heavy and material-free: the Quick Menu's own rows are plain text on
-  the panel, and wrapping our action in a custom button material looked out of place.
+  Deliberately conservative: every element here is a widget type/style that has already been seen to
+  work inside the Quick Menu. In particular
+    - the action stays an image_button (text widgets did not survive AddEventCallback) with a
+      transparent background, so it inherits the system typography instead of a custom material;
+    - the separator is our own thin coloured plane instead of a system texture, because a system
+      texture that is not resident there is a crash/hang risk;
+    - the icon is a single plane carrying our texture (no nested plane, so no inherited alpha).
 
   Widget ids here must match the constants in src/quickmenu_row.cpp.
 -->
@@ -19,9 +23,6 @@
 
                 <plane style="style_icon" id="vqmbt_icon">
                     <layout_hint align="1,1" anchor="1,1" size="44,44" pos="12,0"/>
-                    <plane style="style_icon_image" id="vqmbt_icon_image">
-                        <layout_hint align="1,1" anchor="1,1" size="44,44" pos="0,0"/>
-                    </plane>
                 </plane>
 
                 <text style="style_title" id="vqmbt_title">
@@ -32,12 +33,14 @@
                     <layout_hint align="1,1" anchor="1,1" size="420,24" pos="64,-16"/>
                 </text>
 
-                <text style="style_action" id="vqmbt_button">
+                <image_button style="style_action" id="vqmbt_button">
                     <layout_hint align="2,1" anchor="2,1" size="240,48" pos="-8,0"/>
-                </text>
+                    <text style="style_action_text" id="vqmbt_button_text">
+                        <layout_hint align="1,1" anchor="1,1" size="220,40" pos="0,0"/>
+                    </text>
+                </image_button>
 
-                <plane style="_common_default_style_plane" texture="_common_texture_ruled_line"
-                       id="vqmbt_separator">
+                <plane style="style_separator" id="vqmbt_separator">
                     <layout_hint align="1,1" anchor="1,1" size="835,2" pos="0,-31"/>
                 </plane>
             </plane>
@@ -50,12 +53,8 @@
             <planeobj id="row_obj"/>
         </style_plane>
 
-        <style_plane color="0,0,0,0" planeobj="icon_obj" id="style_icon">
-            <planeobj id="icon_obj"/>
-        </style_plane>
-
-        <style_plane color="1,1,1,1" planeobj="icon_image_obj" id="style_icon_image">
-            <planeobj texture0="texture_bt" id="icon_image_obj"/>
+        <style_plane color="1,1,1,1" planeobj="icon_obj" id="style_icon">
+            <planeobj texture0="texture_bt" id="icon_obj"/>
         </style_plane>
 
         <style_text textobj="title_obj" id="style_title">
@@ -68,10 +67,20 @@
                      id="status_obj"/>
         </style_text>
 
-        <style_text textobj="action_obj" id="style_action">
+        <!-- Transparent button: keeps native hit handling and text, no custom chrome. -->
+        <style_image_button bg_obj="action_bg_obj" glow_obj="action_glow_obj" id="style_action">
+            <planeobj texture0="_common_texture_transparent" id="action_bg_obj"/>
+            <planeobj texture0="_common_texture_transparent" id="action_glow_obj"/>
+        </style_image_button>
+
+        <style_text textobj="action_text_obj" id="style_action_text">
             <textobj font_size="24" align_x="2" align_y="1" line_pitch="28" ellipsis="1" color="1,1,1,1"
-                     id="action_obj"/>
+                     id="action_text_obj"/>
         </style_text>
+
+        <style_plane color="1,1,1,0.16" planeobj="separator_obj" id="style_separator">
+            <planeobj id="separator_obj"/>
+        </style_plane>
     </styletable>
 
     <stringtable/>

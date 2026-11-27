@@ -29,20 +29,19 @@ endif()
 
 # Variants let one build be bisected on hardware (see module_user/src/main.c):
 #   0 = module_start diagnostics only, 1 = + worker thread (no PAF), 2 = + Quick Menu row.
-# Variant 2 is the plugin; 0 and 1 exist only in diagnostic (debug) builds.
-# The reorder build also moves the row in front of the brightness slidebar, which pokes at SceShell's
-# child list; it is a separate artifact so the plain build stays as close to "PAF only" as possible.
-set(MODULE_BUILDS "2:0")
+# Builds: variant:reorder:geometry-dump
+set(MODULE_BUILDS "2:0:0")
 if(NOT CMAKE_BUILD_TYPE STREQUAL "Release")
-  set(MODULE_BUILDS "0:0" "1:0" "2:0" "2:1")
+  set(MODULE_BUILDS "0:0:0" "2:0:0" "2:0:1" "2:1:0")
 endif()
 
 foreach(build IN LISTS MODULE_BUILDS)
   string(REPLACE ":" ";" build_parts "${build}")
   list(GET build_parts 0 variant)
   list(GET build_parts 1 reorder)
+  list(GET build_parts 2 dump)
 
-  set(target "${MODULE_NAME}_v${variant}_r${reorder}")
+  set(target "${MODULE_NAME}_v${variant}_r${reorder}_g${dump}")
 
   add_executable("${target}" ${MODULE_SOURCES})
 
@@ -51,6 +50,7 @@ foreach(build IN LISTS MODULE_BUILDS)
     VQMBT_TARGET_VITA
     VQMBT_VARIANT=${variant}
     VQMBT_REORDER_ROW=${reorder}
+    VQMBT_DUMP_GEOMETRY=${dump}
   )
   common_compile_definitions("${target}")
   common_include_directories("${target}")
@@ -82,11 +82,11 @@ foreach(build IN LISTS MODULE_BUILDS)
   if(variant EQUAL 2)
     if(reorder)
       set(self_name "${PROJECT_NAME}_reorder.suprx")
+    elseif(dump)
+      set(self_name "${PROJECT_NAME}_dump.suprx")
     else()
       set(self_name "${PROJECT_NAME}.suprx")
     endif()
-  elseif(variant EQUAL 1)
-    set(self_name "${PROJECT_NAME}_worker.suprx")
   else()
     set(self_name "${PROJECT_NAME}_diag.suprx")
   endif()
