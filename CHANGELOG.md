@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.0.2] - 2026-08-25
+
+### Fixed
+
+- SceShell no longer hangs at the boot logo (for real this time; 2.0.1 only fixed a symptom). Bisecting
+  on hardware showed that any activity of ours during the shell boot is fatal, even a single thread
+  that immediately touches a mutex, writes to the log and calls bluetooth syscalls.
+
+### Changed
+
+- **No taiHEN hooks at all.** The Quick Menu is reached through PAF, exactly like QuickMenuReborn:
+  `Plugin::Find("power_manage_plugin")->GetInterface(1)` gives the power manage root, its slot `+0x54`
+  returns the impose root widget, and `FindChild(0x0EE0C8AF)` gives the Quick Menu body box.
+- Nothing runs during boot except logging and a read-only inspection of SceShell. The only thread
+  sleeps 5 seconds first (QuickMenuReborn uses 4), then drains the kernel event ring buffer and asks
+  the shell main thread to poll.
+- All PAF calls and all log lines happen on the shell main thread. The worker thread only sets atomic
+  flags; there are no mutexes and no cached state any more (the kernel module owns the state and it is
+  queried on demand).
+- Diagnostic builds ship `vitaQmBTLite_diag.suprx` (module_start only), `vitaQmBTLite_boot.suprx`
+  (adds the sleeping thread) and `vitaQmBTLite.suprx` (the full plugin).
+
 ## [2.0.1] - 2026-08-25
 
 ### Fixed

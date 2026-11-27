@@ -72,17 +72,16 @@ dump of the Quick Menu box children.
 
 ### Diagnostic stages (debug build)
 
-The debug artifact also ships three plugins that boot progressively more of the plugin, so a boot
-problem can be bisected on hardware by renaming one file to `vitaQmBTLite.suprx`:
+The debug artifact also ships two plugins that boot progressively more of the plugin, so a boot problem
+can be bisected on hardware by pointing the config line at one of them:
 
-| File                          | Boots                                                   |
-| ----------------------------- | ------------------------------------------------------- |
-| `vitaQmBTLite_stage0.suprx`   | only the SceShell read-only diagnostics                 |
-| `vitaQmBTLite_stage1.suprx`   | + the kernel event polling thread                       |
-| `vitaQmBTLite_stage2.suprx`   | + the SceShell hook, which only counts invocations      |
-| `vitaQmBTLite.suprx`          | + the Quick Menu row (the actual plugin)                |
+| File                        | Boots                                                |
+| --------------------------- | ---------------------------------------------------- |
+| `vitaQmBTLite_diag.suprx`   | only the SceShell read-only diagnostics              |
+| `vitaQmBTLite_boot.suprx`   | + the worker thread, which sleeps 5 s and exits      |
+| `vitaQmBTLite.suprx`        | + kernel event polling and the Quick Menu row        |
 
-`vitaQmBTLite.skprx` and `vitaQmBTLite.rco` are the same for all stages.
+`vitaQmBTLite.skprx` and `vitaQmBTLite.rco` are the same for all variants.
 
 ## Build
 

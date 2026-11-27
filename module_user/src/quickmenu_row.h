@@ -22,23 +22,11 @@ this program. If not, see <https://www.gnu.org/licenses/>.
 #ifndef QUICKMENU_ROW_H
 #define QUICKMENU_ROW_H
 
-#include <stdbool.h>
-
 /**
- * Called from the SceShell hook whenever the Quick Menu has been (re)built.
+ * Ask the shell main thread to bring the row in line with the current Quick Menu.
  *
- * Creates the row if needed, positions it between the quick setting tiles and the brightness
- * slidebar, and refreshes its labels. Must run on the shell main thread.
- *
- * @param parent_widget Root widget handed to us by quick_menu_init (an ancestor of the Quick Menu box).
+ * Any thread may call this; the PAF work is bounced to the main thread.
  */
-void quickmenu_row_on_quick_menu_ready(void* parent_widget);
-
-/**
- * Re-read the bluetooth state and update the row labels.
- *
- * Safe to call from any thread: the PAF work is bounced to the main thread.
- */
-void quickmenu_row_request_refresh(void);
+void quickmenu_row_request_poll(void);
 
 #endif  // QUICKMENU_ROW_H

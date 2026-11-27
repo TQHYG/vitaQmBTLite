@@ -19,83 +19,76 @@ this program. If not, see <https://www.gnu.org/licenses/>.
  * @file
  * @brief Main entrypoint of the user plugin.
  *
- * VQMBT_STAGE (see sce_shell.c) decides how much boots up, so a single build can be bisected on
- * hardware:
- *   0: read-only SceShell diagnostics, nothing else
- *   1: + kernel event polling thread
- *   2: + hook that only counts invocations
- *   3: + the Quick Menu row (the real plugin)
+ * Nothing here runs during the shell boot except logging and a read-only look at SceShell. The only
+ * thread starts by sleeping KMOD_EVENT_BOOT_DELAY_US, and every PAF call happens on the shell main
+ * thread afterwards.
+ *
+ * VQMBT_VARIANT exists so one build can be bisected on hardware:
+ *   0: module_start only (log + SceShell diagnostics)
+ *   1: + the delayed thread, which just logs that it woke up and exits
+ *   2: + kernel event polling and the Quick Menu row (the actual plugin)
  ******************************************************************************/
 
 #include <psp2/kernel/modulemgr.h>
+#include <psp2/kernel/threadmgr.h>
 #include <stdbool.h>
-#include <stdint.h>
 
 #include "bt_state.h"
-#include "i18n.h"
 #include "kmod_event.h"
 #include "log.h"
 #include "logfile.h"
 #include "quickmenu_row.h"
 #include "sce_shell.h"
+#include "vqmbt.h"
 
-#ifndef VQMBT_STAGE
-#define VQMBT_STAGE 3
+#ifndef VQMBT_VARIANT
+#define VQMBT_VARIANT 2
 #endif
 
-#if VQMBT_STAGE >= 1
+#if VQMBT_VARIANT == 2
 /**
- * Called by the kernel event thread when dropped events were detected.
- *
- * Events are lost, so the cached snapshot may be stale: rebuild it from scratch.
+ * Called by the kernel event thread once the boot delay elapsed.
  */
-static void on_event_dropped(void) {
-    LOG_WARN("Dropped bluetooth events detected, resyncing");
-    bt_state_refresh();
-    quickmenu_row_request_refresh();
-}
+static void on_event_thread_start(void) { LOG_INFO("Boot delay elapsed, plugin is live"); }
 
 /**
  * Called by the kernel event thread for every bluetooth event.
  *
+ * Only touches an atomic flag: this is not the main thread.
+ *
  * @param event Event details.
  */
 static void on_event(const VqmbtEvent* event) {
-    LOG_DEBUG(0, "Event id=%d mac0=0x%08X mac1=0x%08X args=(%u,%u,%u)", event->id, event->mac0, event->mac1, event->arg0,
-              event->arg1, event->arg2);
-
-    bt_state_on_event(event);
-    quickmenu_row_request_refresh();
+    (void)event;
+    bt_state_mark_dirty();
 }
 
 /**
- * Called by the kernel event thread before it starts polling.
+ * Called by the kernel event thread when dropped events were detected.
  */
-static void on_event_thread_start(void) {
-    bt_state_refresh();
-    quickmenu_row_request_refresh();
-}
+static void on_event_dropped(void) { bt_state_mark_dirty(); }
 
 /**
  * Called by the kernel event thread once per idle cycle.
- *
- * This is the only place that reacts to the SceShell hook: the hook itself must not touch PAF.
  */
-static void on_poll(void) {
-    void* parent = NULL;
-    if (!sce_shell_take_hook_notification(&parent)) {
-        return;
-    }
+static void on_poll(void) { quickmenu_row_request_poll(); }
+#endif  // VQMBT_VARIANT == 2
 
-#if VQMBT_STAGE >= 3
-    quickmenu_row_on_quick_menu_ready(parent);
-    quickmenu_row_request_refresh();
-#else
-    // Stage 2 stops here: it only proves the hook fires (and with which widget) without touching PAF.
-    LOG_INFO("Hook fired (stage %d), parent=0x%08X", VQMBT_STAGE, (unsigned int)(uintptr_t)parent);
-#endif
+#if VQMBT_VARIANT == 1
+/**
+ * Thread used by the "boot delay" variant: proves that a sleeping thread is harmless.
+ *
+ * @return Success always.
+ */
+static int boot_variant_thread(SceSize args, void* argp) {
+    (void)args;
+    (void)argp;
+
+    sceKernelDelayThread(KMOD_EVENT_BOOT_DELAY_US);
+    LOG_INFO("Boot delay elapsed (variant 1), thread exiting");
+    return 0;
 }
-#endif  // VQMBT_STAGE >= 1
+#endif  // VQMBT_VARIANT == 1
 
 /**
  * Main entrypoint. Called when the module is started.
@@ -110,29 +103,29 @@ int module_start(SceSize args, const void* argp) {
     (void)args;
     (void)argp;
 
-    // Initialize logging.
     logfile_init();
-    LOG_INFO("Starting (ABI %d, stage %d)", VQMBT_ABI_VERSION, VQMBT_STAGE);
+    LOG_INFO("Starting (ABI %d, variant %d)", VQMBT_ABI_VERSION, VQMBT_VARIANT);
 
-    // Hook SceShell (stage >= 2) and log the diagnostics that let us verify the call site.
-    int ret = sce_shell_start();
+    int ret = sce_shell_inspect();
     if (ret < 0) {
-        LOG_ERROR("sce_shell_start returned error 0x%08X", ret);
+        LOG_ERROR("sce_shell_inspect returned error 0x%08X", ret);
     }
 
-#if VQMBT_STAGE >= 1
-    // Localization (reads the registry: skipped in diagnostic stage 0).
-    i18n_init();
-
-    // Cached bluetooth state shared with the UI.
-    ret = bt_state_start();
-    if (ret < 0) {
-        LOG_ERROR("bt_state_start returned error 0x%08X", ret);
-    }
-
-    // Listen for bluetooth events from the kernel module and react to the Quick Menu hook.
+#if VQMBT_VARIANT >= 2
     kmod_event_start(on_event_thread_start, on_event_dropped, on_event, on_poll);
-#endif  // VQMBT_STAGE >= 1
+#elif VQMBT_VARIANT == 1
+    SceUID uid = sceKernelCreateThread("vqmbt-boot_variant", boot_variant_thread, 0x96, 0x4000, 0,
+                                       SCE_KERNEL_THREAD_CPU_AFFINITY_MASK_DEFAULT, NULL);
+    if (uid < 0) {
+        LOG_ERROR("sceKernelCreateThread returned error 0x%08X", uid);
+    } else {
+        LOG_INFO("Boot variant thread created (uid=0x%08X)", uid);
+        ret = sceKernelStartThread(uid, 0, NULL);
+        if (ret < 0) {
+            LOG_ERROR("sceKernelStartThread returned error 0x%08X", ret);
+        }
+    }
+#endif
 
     LOG_INFO("Started");
 
@@ -150,26 +143,13 @@ int module_stop(SceSize args, const void* argp) {
     (void)args;
     (void)argp;
 
-    bool failed = false;
-
     LOG_INFO("Stopping");
 
-#if VQMBT_STAGE >= 1
+#if VQMBT_VARIANT >= 2
     kmod_event_stop();
-#endif
-
-    int ret = sce_shell_stop();
-    if (ret < 0) {
-        LOG_ERROR("sce_shell_stop returned error 0x%08X", ret);
-        failed = true;
-    }
-
-#if VQMBT_STAGE >= 1
-    bt_state_stop();
 #endif
 
     LOG_INFO("Stopped");
 
-    // NOLINTNEXTLINE(readability-implicit-bool-conversion) TODO remove https://github.com/llvm/llvm-project/issues/195604
-    return failed ? SCE_KERNEL_STOP_FAIL : SCE_KERNEL_STOP_SUCCESS;
+    return SCE_KERNEL_STOP_SUCCESS;
 }

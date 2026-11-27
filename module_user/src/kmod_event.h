@@ -25,6 +25,18 @@ this program. If not, see <https://www.gnu.org/licenses/>.
 
 #include "vqmbt.h"
 
+/**
+ * How long the event thread sleeps before touching anything.
+ *
+ * SceShell must finish booting first: a user thread doing kernel syscalls, file logging or locking a
+ * mutex during boot hangs the console at the boot logo. QuickMenuReborn uses a 4 second delay for the
+ * same reason; we stay a little above that.
+ */
+#define KMOD_EVENT_BOOT_DELAY_US (5 * 1000 * 1000)
+
+/** Idle polling interval once awake. */
+#define KMOD_EVENT_POLL_INTERVAL_US (200 * 1000)
+
 typedef void (*KmeCallback)(void);
 typedef void (*KmeCallbackEvent)(const VqmbtEvent* event);
 

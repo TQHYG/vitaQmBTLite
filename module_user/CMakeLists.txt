@@ -27,23 +27,23 @@ if(NOT EXISTS "${RESOURCE_RCO}")
   message(FATAL_ERROR "${RESOURCE_RCO} is missing. Run `make rco` to regenerate it.")
 endif()
 
-# Stages let one build be bisected on hardware (see module_user/src/sce_shell.c):
-#   0 diagnostics only, 1 + polling thread, 2 + counting hook, 3 + Quick Menu row.
-# Stage 3 is the plugin; stages 0-2 exist only in diagnostic (debug) builds.
-set(MODULE_STAGES 3)
+# Variants let one build be bisected on hardware (see module_user/src/main.c):
+#   0 = module_start diagnostics only, 1 = + delayed thread, 2 = + polling and the Quick Menu row.
+# Variant 2 is the plugin; 0 and 1 exist only in diagnostic (debug) builds.
+set(MODULE_VARIANTS 2)
 if(NOT CMAKE_BUILD_TYPE STREQUAL "Release")
-  set(MODULE_STAGES 0 1 2 3)
+  set(MODULE_VARIANTS 0 1 2)
 endif()
 
-foreach(stage IN LISTS MODULE_STAGES)
-  set(target "${MODULE_NAME}_s${stage}")
+foreach(variant IN LISTS MODULE_VARIANTS)
+  set(target "${MODULE_NAME}_v${variant}")
 
   add_executable("${target}" ${MODULE_SOURCES})
 
   target_compile_definitions("${target}" PRIVATE
     ENABLE_VITASDK_BUILD_ASSERT
     VQMBT_TARGET_VITA
-    VQMBT_STAGE=${stage}
+    VQMBT_VARIANT=${variant}
   )
   common_compile_definitions("${target}")
   common_include_directories("${target}")
@@ -71,10 +71,12 @@ foreach(stage IN LISTS MODULE_STAGES)
 
   add_dependencies("${target}" paf_stubs)
 
-  if(stage EQUAL 3)
+  if(variant EQUAL 2)
     set(self_name "${PROJECT_NAME}.suprx")
+  elseif(variant EQUAL 1)
+    set(self_name "${PROJECT_NAME}_boot.suprx")
   else()
-    set(self_name "${PROJECT_NAME}_stage${stage}.suprx")
+    set(self_name "${PROJECT_NAME}_diag.suprx")
   endif()
 
   vita_create_self("${self_name}"

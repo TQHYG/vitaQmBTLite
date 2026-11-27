@@ -16,33 +16,25 @@ this program. If not, see <https://www.gnu.org/licenses/>.
 
 /******************************************************************************
  * @file
- * @brief SceShell hooks used to reach the Quick Menu widget tree.
+ * @brief Read-only SceShell inspection.
+ *
+ * Nothing here patches SceShell. The Quick Menu is reached through PAF instead (see
+ * quickmenu_row.cpp), exactly like QuickMenuReborn does, because hooking SceShell proved to be a
+ * boot hazard while PAF polling is the mechanism QuickMenuReborn has been shipping for years.
+ *
+ * This file only resolves SceShell, decodes the quick_menu_init call sites and logs them, so a wrong
+ * firmware offset shows up in the log instead of in a hang.
  ******************************************************************************/
 
 #ifndef SCE_SHELL_H
 #define SCE_SHELL_H
 
 /**
- * Resolve SceShell, verify the quick_menu_init call site, log diagnostics and (from stage 2 on)
- * install the hook.
+ * Resolve SceShell and log the quick_menu_init diagnostics (module NID, bl instruction, decoded
+ * target, prologue dump and every call target inside the first 0x1200 bytes).
  *
  * @return 0 on success, negative on error.
  */
-int sce_shell_start(void);
-
-/**
- * Check whether the hook observed a Quick Menu build since the last call.
- *
- * @param parent_out Receives the widget handed to the hooked function (may be NULL).
- * @return 1 when there is a pending notification, 0 otherwise.
- */
-int sce_shell_take_hook_notification(void** parent_out);
-
-/**
- * Release the hooks taken by sce_shell_start().
- *
- * @return 0 on success, negative on error.
- */
-int sce_shell_stop(void);
+int sce_shell_inspect(void);
 
 #endif  // SCE_SHELL_H

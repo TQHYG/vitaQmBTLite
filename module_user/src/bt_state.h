@@ -16,7 +16,11 @@ this program. If not, see <https://www.gnu.org/licenses/>.
 
 /******************************************************************************
  * @file
- * @brief Bluetooth state shared between the kernel event thread and the UI.
+ * @brief Bluetooth state, queried on demand.
+ *
+ * No cache and no locks: the kernel module owns the state, and only the shell main thread reads it
+ * (that is also where every log line is written). A boot-time thread holding a mutex or writing to
+ * the log file is what hung SceShell in 2.0.0/2.0.1, so there is nothing to share here.
  ******************************************************************************/
 
 #ifndef BT_STATE_H
@@ -33,26 +37,23 @@ typedef struct BtRenderState {
     char name[VQMBT_SCE_DEVICE_NAME_MAX];
 } BtRenderState;
 
-int bt_state_start(void);
-void bt_state_stop(void);
-
 /**
- * Query the kernel module and cache a fresh snapshot. Callable from any thread.
+ * Flag that the bluetooth state may have changed. Callable from any thread.
  */
-void bt_state_refresh(void);
+void bt_state_mark_dirty(void);
 
 /**
- * Fold one kernel event into the cached snapshot. Callable from any thread.
+ * Consume the dirty flag.
  *
- * @param event Event delivered by the kernel module.
+ * @return True when the state changed since the last call.
  */
-void bt_state_on_event(const VqmbtEvent* event);
+bool bt_state_take_dirty(void);
 
 /**
- * Copy the cached snapshot for rendering.
+ * Query the kernel module for a fresh snapshot and log it. Shell main thread only.
  *
  * @param out Receives the snapshot; out->ui.first_connected_name points into out->name.
  */
-void bt_state_read(BtRenderState* out);
+void bt_state_query(BtRenderState* out);
 
 #endif  // BT_STATE_H

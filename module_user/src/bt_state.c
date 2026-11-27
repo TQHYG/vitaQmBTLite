@@ -16,54 +16,21 @@ this program. If not, see <https://www.gnu.org/licenses/>.
 
 /******************************************************************************
  * @file
- * @brief Bluetooth state shared between the kernel event thread and the UI.
+ * @brief Bluetooth state, queried on demand.
  ******************************************************************************/
 
 #include "bt_state.h"
 
 #include <psp2/kernel/clib.h>
-#include <psp2/kernel/threadmgr.h>
+#include <stdatomic.h>
 
 #include "log.h"
 
-static BtRenderState cached;
-static SceUID lock_uid = -1;
+static _Atomic bool dirty = true;
 
-/**
- * Lock the cached snapshot.
- */
-static void lock(void) {
-    if (lock_uid >= 0) {
-        sceKernelLockMutex(lock_uid, 1, NULL);
-    }
-}
+void bt_state_mark_dirty(void) { atomic_store(&dirty, true); }
 
-/**
- * Unlock the cached snapshot.
- */
-static void unlock(void) {
-    if (lock_uid >= 0) {
-        sceKernelUnlockMutex(lock_uid, 1);
-    }
-}
-
-int bt_state_start(void) {
-    lock_uid = sceKernelCreateMutex("vqmbt-state-mutex", 0, 1, NULL);
-    if (lock_uid < 0) {
-        LOG_ERROR("sceKernelCreateMutex returned error 0x%08X", lock_uid);
-        return (int)lock_uid;
-    }
-
-    sceClibMemset(&cached, 0, sizeof(cached));
-    return 0;
-}
-
-void bt_state_stop(void) {
-    if (lock_uid >= 0) {
-        sceKernelDeleteMutex(lock_uid);
-        lock_uid = -1;
-    }
-}
+bool bt_state_take_dirty(void) { return atomic_exchange(&dirty, false); }
 
 /**
  * Whether a device state means "connected".
@@ -77,13 +44,13 @@ static bool is_connected(int state) {
     return (bool)(connected_hid | connected);
 }
 
-/**
- * Ask the kernel module for the current connection state of every paired device.
- *
- * @param out Receives the snapshot (written without touching the shared cache).
- */
-static void collect(BtRenderState* out) {
+void bt_state_query(BtRenderState* out) {
+    if (out == NULL) {
+        return;
+    }
+
     VqmbtDeviceInfo devices[VQMBT_MAX_DEVICES];
+    sceClibMemset(out, 0, sizeof(*out));
     sceClibMemset(devices, 0, sizeof(devices));
 
     out->ui.bluetooth_on = kvqmbt_bluetooth_state();
@@ -95,10 +62,6 @@ static void collect(BtRenderState* out) {
     }
 
     out->ui.paired_count = count;
-    out->ui.connected_count = 0;
-    out->ui.first_connected_name = NULL;
-    out->name[0] = '\0';
-
     for (int idx = 0; idx < count; idx++) {
         if (!is_connected((int)devices[idx].state)) {
             continue;
@@ -139,57 +102,4 @@ static void collect(BtRenderState* out) {
     LOG_DEBUG(0, "Snapshot: bt_on=%d paired=%d connected=%d queue=%d (%d/%d) name=\"%s\"", out->ui.bluetooth_on,
               out->ui.paired_count, out->ui.connected_count, out->ui.queue_state, out->ui.queue_done, out->ui.queue_total,
               out->name);
-}
-
-void bt_state_refresh(void) {
-    BtRenderState fresh;
-    sceClibMemset(&fresh, 0, sizeof(fresh));
-    collect(&fresh);
-
-    lock();
-    cached = fresh;
-    if (cached.ui.first_connected_name != NULL) {
-        cached.ui.first_connected_name = cached.name;
-    }
-    unlock();
-}
-
-void bt_state_on_event(const VqmbtEvent* event) {
-    if (event == NULL) {
-        return;
-    }
-
-    switch (event->id) {
-        case VQMBT_EVENT_QUEUE_PROGRESS:
-        case VQMBT_EVENT_QUEUE_DONE: {
-            // Cheap path: the queue already told us everything the row needs.
-            lock();
-            cached.ui.queue_state = event->id == VQMBT_EVENT_QUEUE_DONE ? UI_QUEUE_DONE : UI_QUEUE_RUNNING;
-            if (event->id == VQMBT_EVENT_QUEUE_PROGRESS) {
-                cached.ui.queue_done = (int)event->arg0;
-                cached.ui.queue_total = (int)event->arg1;
-            }
-            unlock();
-            break;
-        }
-
-        default:
-            // Anything else can change which devices are connected: ask the kernel.
-            bt_state_refresh();
-            break;
-    }
-}
-
-void bt_state_read(BtRenderState* out) {
-    if (out == NULL) {
-        return;
-    }
-
-    lock();
-    *out = cached;
-    unlock();
-
-    if (out->ui.first_connected_name != NULL) {
-        out->ui.first_connected_name = out->name;
-    }
 }
