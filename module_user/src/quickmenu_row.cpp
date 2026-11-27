@@ -83,8 +83,8 @@ namespace common {
 /** Frames to wait after registering before touching anything (the shell is still settling). */
 #define WARMUP_FRAMES 30
 
-/** Worker delay between PAF-less readiness probes. */
-#define WORKER_POLL_US (200 * 1000)
+/** Frames between heartbeat log lines (~10 s at 60 fps). */
+#define HEARTBEAT_FRAMES 600
 
 namespace {
 
@@ -103,8 +103,16 @@ const int LABEL_BUFFER = 128;
 /** Worker phase, driven from the worker thread. */
 enum WorkerPhase : int {
     PHASE_WAIT_PAF = 0,    // waiting for ScePaf to be loadable
-    PHASE_WAIT_POWER,      // waiting for power_manage_plugin
     PHASE_FRAME_CALLBACK,  // frame callback registered, polling appmgr
+};
+
+/** Result of the per-frame Quick Menu lookup, for logging. */
+enum BoxState : int {
+    BOX_NO_PLUGIN = 0,  // power_manage_plugin not loaded yet
+    BOX_NO_IFACE,       // it has no interface 1
+    BOX_NO_ROOT,        // no impose root accessor, or it returned NULL
+    BOX_NO_BOX,         // impose root has no Quick Menu box right now
+    BOX_OK,             // box found
 };
 
 typedef paf::ui::Widget* (*ImposeRootFn)();
@@ -121,6 +129,7 @@ paf::ui::Widget* row_box = NULL;
 ImposeRootFn impose_root_fn = NULL;
 bool language_ready = false;
 int logged_overlay = -1;
+int logged_box_state = -1;
 unsigned int local_frames = 0;
 
 /**
@@ -303,56 +312,72 @@ bool relink_before(ChildNode* node, ChildNode* target) {
 #endif  // VQMBT_REORDER_ROW
 
 /**
- * Resolve the impose root accessor once PAF is up. Main thread only.
+ * Human readable name of a box lookup state.
  *
- * @return True when available.
+ * @param state State value.
+ * @return Static string.
  */
-bool ensure_impose_root(void) {
-    if (impose_root_fn != NULL) {
-        return true;
+const char* box_state_name(int state) {
+    switch (state) {
+        case BOX_NO_PLUGIN:
+            return "power_manage_plugin not loaded";
+        case BOX_NO_IFACE:
+            return "power_manage_plugin has no interface 1";
+        case BOX_NO_ROOT:
+            return "impose root unavailable";
+        case BOX_NO_BOX:
+            return "impose root has no quick menu box";
+        case BOX_OK:
+        default:
+            return "quick menu box found";
     }
-
-    paf::Plugin* power_manage = paf::Plugin::Find("power_manage_plugin");
-    if (power_manage == NULL) {
-        return false;  // Not loaded yet: try again next frame, quietly.
-    }
-
-    void* power_root = power_manage->GetInterface(1);
-    if (power_root == NULL) {
-        ROW_LOG("power_manage_plugin has no interface 1");
-        return false;
-    }
-
-    impose_root_fn =
-        *reinterpret_cast<ImposeRootFn*>(reinterpret_cast<uintptr_t>(power_root) + POWER_ROOT_IMPOSE_ROOT_OFFSET);
-    if (impose_root_fn == NULL) {
-        ROW_LOG("power manage root has no impose root accessor");
-        return false;
-    }
-
-    ROW_LOG("impose root accessor resolved");
-    return true;
 }
 
 /**
- * Find the Quick Menu body box. Main thread only.
+ * Look up the Quick Menu body box, logging whenever the outcome changes. Main thread only.
+ *
+ * The impose root is reached the way QuickMenuReborn does it:
+ * power_manage_plugin -> GetInterface(1) -> slot +0x54 -> root widget.
  *
  * @return Box widget, or NULL when the Quick Menu is not built right now.
  */
 paf::ui::Widget* find_box(void) {
-    if (!ensure_impose_root()) {
-        return NULL;
+    int state = BOX_NO_PLUGIN;
+    paf::ui::Widget* box = NULL;
+
+    paf::Plugin* power_manage = paf::Plugin::Find("power_manage_plugin");
+    if (power_manage != NULL) {
+        state = BOX_NO_IFACE;
+        void* power_root = power_manage->GetInterface(1);
+        if (power_root != NULL) {
+            state = BOX_NO_ROOT;
+            if (impose_root_fn == NULL) {
+                impose_root_fn = *reinterpret_cast<ImposeRootFn*>(reinterpret_cast<uintptr_t>(power_root) +
+                                                                  POWER_ROOT_IMPOSE_ROOT_OFFSET);
+            }
+            if (impose_root_fn != NULL) {
+                state = BOX_NO_BOX;
+                paf::ui::Widget* root = impose_root_fn();
+                if (root != NULL) {
+                    if (root->GetName().GetIDHash() == QUICK_MENU_BOX_ID) {
+                        box = root;
+                    } else {
+                        box = root->FindChild(paf::IDParam((uint32_t)QUICK_MENU_BOX_ID));
+                    }
+                    if (box != NULL) {
+                        state = BOX_OK;
+                    }
+                }
+            }
+        }
     }
 
-    paf::ui::Widget* root = impose_root_fn();
-    if (root == NULL) {
-        return NULL;
-    }
-    if (root->GetName().GetIDHash() == QUICK_MENU_BOX_ID) {
-        return root;
+    if (state != logged_box_state) {
+        logged_box_state = state;
+        ROW_LOG("box state: %s", box_state_name(state));
     }
 
-    return root->FindChild(paf::IDParam((uint32_t)QUICK_MENU_BOX_ID));
+    return box;
 }
 
 /**
@@ -615,35 +640,35 @@ void frame_callback(void* userdata) {
         }
     }
 
-    if (!up) {
-        row_widget = NULL;
-        row_box = NULL;
-        return;
-    }
-
+    // The box only exists while the Quick Menu is built, so its presence is the trigger. The overlay
+    // flag is logged for diagnostics but not required: on some firmwares it stays clear.
     paf::ui::Widget* box = find_box();
     if (box == NULL) {
-        // Still building, or already torn down.
         row_widget = NULL;
         row_box = NULL;
-        return;
-    }
-
-    if (row_box != box || row_widget == NULL || find_widget(box, ID_ROW) == NULL) {
-        row_box = box;
-        row_widget = NULL;
-        if (!ensure_plugin() || !create_row(box)) {
-            return;
+    } else {
+        if (row_box != box || row_widget == NULL || find_widget(box, ID_ROW) == NULL) {
+            row_box = box;
+            row_widget = NULL;
+            if (ensure_plugin() && create_row(box)) {
+                bt_state_mark_dirty();
+            }
         }
-        bt_state_mark_dirty();
+
+        if (row_widget != NULL && bt_state_take_dirty()) {
+            refresh_row();
+        }
     }
 
-    if (bt_state_take_dirty()) {
-        refresh_row();
+    if ((local_frames % HEARTBEAT_FRAMES) == 0) {
+        ROW_LOG("heartbeat: frames=%u overlay=%d appmgr=0x%08X box_state=%s row=%p", local_frames, (int)up,
+                (unsigned)__atomic_load_n(&g_appmgr_result, __ATOMIC_RELAXED), box_state_name(logged_box_state),
+                (void*)row_widget);
     }
 
     __atomic_store_n(&g_frames_handled, local_frames, __ATOMIC_RELAXED);
 }
+
 /**
  * Whether a module is loaded. taiHEN call: safe from any thread.
  *
@@ -659,28 +684,16 @@ bool module_ready(const char* name) {
 }  // namespace
 
 extern "C" void quickmenu_row_worker_tick(void) {
-    switch ((WorkerPhase)worker_phase) {
-        case PHASE_WAIT_PAF:
-            if (!module_ready("ScePaf")) {
-                return;
-            }
-            worker_phase = PHASE_WAIT_POWER;
+    if ((WorkerPhase)worker_phase == PHASE_WAIT_PAF) {
+        if (!module_ready("ScePaf")) {
             return;
-
-        case PHASE_WAIT_POWER:
-            if (!module_ready("power_manage_plugin")) {
-                return;
-            }
-            // Safe from this thread: MainThreadCallList only queues, the callback runs on the shell
-            // main thread. Registering from a thread is what other resident shell plugins do.
-            paf::common::MainThreadCallList::Register(frame_callback, NULL);
-            __atomic_store_n(&g_frame_callback_active, 1, __ATOMIC_RELEASE);
-            worker_phase = PHASE_FRAME_CALLBACK;
-            return;
-
-        case PHASE_FRAME_CALLBACK:
-        default:
-            break;
+        }
+        // Safe from this thread: MainThreadCallList only queues, the callback runs on the shell main
+        // thread. Registering from a thread is what other resident shell plugins do.
+        paf::common::MainThreadCallList::Register(frame_callback, NULL);
+        __atomic_store_n(&g_frame_callback_active, 1, __ATOMIC_RELEASE);
+        worker_phase = PHASE_FRAME_CALLBACK;
+        return;
     }
 
     // Cheap syscall, no PAF: is a system UI overlay (the quick menu) on screen?

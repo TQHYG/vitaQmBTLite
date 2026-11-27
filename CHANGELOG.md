@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.0.4] - 2026-08-25
+
+### Fixed
+
+- The row never appeared because 2.0.3's worker thread waited for
+  `taiGetModuleInfo("power_manage_plugin")`, which can never succeed: `power_manage_plugin` is a PAF
+  plugin loaded from an RCO, not an ELF module, so the worker stayed in its wait phase forever and
+  never registered the frame callback (hence the log stopping right after `Started`).
+- Readiness for the Quick Menu is now decided inside the frame callback with
+  `paf::Plugin::Find("power_manage_plugin")`, which simply returns NULL until it is loaded.
+
+### Changed
+
+- The row is inserted whenever the Quick Menu box can be found (the box only exists while the menu is
+  built), instead of requiring `SceAppMgrAppState::isSystemUiOverlaid`; the overlay flag is still
+  polled and logged, but no longer gates the work.
+- New diagnostics, all on the shell main thread: a log line whenever the box lookup outcome changes
+  (`power_manage_plugin not loaded` / `no interface 1` / `impose root unavailable` / `no quick menu
+  box` / `quick menu box found`), overlay transitions, and a heartbeat every ~10 s with the frame
+  count, overlay flag, appmgr result, box state and row pointer.
+
 ## [2.0.3] - 2026-08-25
 
 ### Fixed
