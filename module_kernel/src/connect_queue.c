@@ -62,6 +62,7 @@ static CqDevice candidates[VQMBT_MAX_DEVICES];
 static int candidate_count = 0;
 
 static VqmbtQueueStatus status = {.state = VQMBT_QUEUE_IDLE};
+static VqmbtQueueMode queue_mode = VQMBT_QUEUE_MODE_CONNECT;
 static SceUID uid_mutex = -1;
 static SceUID uid_tick_flag = -1;
 static SceUID uid_bt_flag = -1;
@@ -110,7 +111,19 @@ static void emit(VqmbtEventId id, unsigned int arg0, unsigned int arg1, unsigned
 }
 
 /**
- * Collect the devices worth attempting.
+ * Whether a device state means "connected".
+ *
+ * @param state Value returned by ksceBtGetConnectingInfo().
+ * @return True for the two connected states.
+ */
+static bool is_linked(int state) {
+    const int connected_hid = (state == (int)VQMBT_SCE_BT_STATE_CONNECTED_HID);
+    const int connected = (state == (int)VQMBT_SCE_BT_STATE_CONNECTED);
+    return (bool)(connected_hid | connected);
+}
+
+/**
+ * Collect the devices worth attempting for the current mode.
  *
  * @return Number of candidates.
  */
@@ -137,10 +150,17 @@ static int build_candidates(void) {
         return 0;
     }
 
+    const bool disconnect = (queue_mode == VQMBT_QUEUE_MODE_DISCONNECT);
     int num = 0;
     int skipped = 0;
     for (int idx = 0; idx < count && num < VQMBT_MAX_DEVICES; idx++) {
-        if (cq_verdict(devices[idx].state) == CQ_VERDICT_TRY) {
+        int wanted = 0;
+        if (disconnect) {
+            wanted = (int)is_linked((int)devices[idx].state);
+        } else {
+            wanted = (int)(cq_verdict((int)devices[idx].state) == CQ_VERDICT_TRY);
+        }
+        if (wanted != 0) {
             candidates[num].mac0 = devices[idx].mac0;
             candidates[num].mac1 = devices[idx].mac1;
             num++;
@@ -159,7 +179,7 @@ static int build_candidates(void) {
     status.cur_mac1 = 0;
     unlock();
 
-    LOG_INFO("Queue planned: %d to try, %d skipped", num, skipped);
+    LOG_INFO("Queue planned (%s): %d to try, %d skipped", disconnect ? "disconnect" : "connect", num, skipped);
     return num;
 }
 
@@ -181,13 +201,106 @@ static CqAttemptResult wait_attempt_result(void) {
 }
 
 /**
- * Attempt to connect one device.
+ * Connect one device, waiting for the asynchronous result.
  *
  * @param device Device to connect.
- * @return Result category for the counters.
+ * @return Attempt result.
+ */
+static CqAttemptResult attempt_connect(const CqDevice* device) {
+    int retries = 0;
+    while (true) {
+        if (cancel_requested) {
+            LOG_INFO("Queue cancelled while connecting");
+            return CQ_ATTEMPT_NONE;
+        }
+        if (!kvqmbt_bluetooth_state()) {
+            LOG_INFO("Bluetooth turned off, dropping the remaining devices");
+            cancel_requested = true;
+            return CQ_ATTEMPT_NONE;
+        }
+
+        int ret = ksceBtStartConnect(device->mac0, device->mac1);
+        switch (cq_classify_start(ret)) {
+            case CQ_START_QUEUED: {
+                const CqAttemptResult result = wait_attempt_result();
+                if (result != CQ_ATTEMPT_NONE) {
+                    return result;
+                }
+                if (cancel_requested) {
+                    LOG_INFO("Queue cancelled while waiting for mac0=0x%08X", device->mac0);
+                    return CQ_ATTEMPT_NONE;
+                }
+                // Timed out: count it as a failure and make sure the stack is not left half-open.
+                LOG_WARN("Connect timed out for mac0=0x%08X mac1=0x%08X", device->mac0, device->mac1);
+                ksceBtStartDisconnect(device->mac0, device->mac1);
+                return CQ_ATTEMPT_FAILED;
+            }
+
+            case CQ_START_RETRY_BUSY:
+                if (!cq_can_retry_busy(retries)) {
+                    LOG_WARN("ksceBtStartConnect still busy, skipping mac0=0x%08X", device->mac0);
+                    return CQ_ATTEMPT_NONE;
+                }
+                retries++;
+                LOG_DEBUG(0, "ksceBtStartConnect busy, retry %d/%d", retries, CQ_BUSY_RETRIES);
+                ksceKernelDelayThread(CQ_BUSY_BACKOFF_US);
+                break;
+
+            case CQ_START_SKIP_NOT_CONNECTABLE:
+                LOG_INFO("Device only accepts device-initiated connections, skipping mac0=0x%08X", device->mac0);
+                return CQ_ATTEMPT_NONE;
+
+            case CQ_START_FAILED:
+            default:
+                LOG_ERROR("ksceBtStartConnect failed with 0x%08X for mac0=0x%08X", ret, device->mac0);
+                return CQ_ATTEMPT_FAILED;
+        }
+    }
+}
+
+/**
+ * Disconnect one device, waiting for the asynchronous result.
+ *
+ * @param device Device to disconnect.
+ * @return Attempt result.
+ */
+static CqAttemptResult attempt_disconnect(const CqDevice* device) {
+    if (cancel_requested) {
+        return CQ_ATTEMPT_NONE;
+    }
+    if (!kvqmbt_bluetooth_state()) {
+        LOG_INFO("Bluetooth turned off, dropping the remaining devices");
+        cancel_requested = true;
+        return CQ_ATTEMPT_NONE;
+    }
+
+    int ret = ksceBtStartDisconnect(device->mac0, device->mac1);
+    if (ret < 0) {
+        LOG_ERROR("ksceBtStartDisconnect failed with 0x%08X for mac0=0x%08X", ret, device->mac0);
+        return CQ_ATTEMPT_FAILED;
+    }
+
+    const CqAttemptResult result = wait_attempt_result();
+    if (result != CQ_ATTEMPT_NONE) {
+        return result;
+    }
+    if (cancel_requested) {
+        LOG_INFO("Queue cancelled while waiting for mac0=0x%08X", device->mac0);
+        return CQ_ATTEMPT_NONE;
+    }
+
+    LOG_WARN("Disconnect timed out for mac0=0x%08X mac1=0x%08X", device->mac0, device->mac1);
+    return CQ_ATTEMPT_FAILED;
+}
+
+/**
+ * Attempt to handle one device, then account for the result.
+ *
+ * @param device Device to handle.
  */
 static void attempt_device(const CqDevice* device) {
-    LOG_INFO("Connecting mac0=0x%08X mac1=0x%08X", device->mac0, device->mac1);
+    const bool disconnect = (queue_mode == VQMBT_QUEUE_MODE_DISCONNECT);
+    LOG_INFO("%s mac0=0x%08X mac1=0x%08X", disconnect ? "Disconnecting" : "Connecting", device->mac0, device->mac1);
 
     lock();
     status.cur_mac0 = device->mac0;
@@ -199,63 +312,13 @@ static void attempt_device(const CqDevice* device) {
     atomic_store(&attempt_result, CQ_ATTEMPT_NONE);
     ksceKernelClearEventFlag(uid_bt_flag, 0xFFFFFFFF);
 
-    int retries = 0;
     CqAttemptResult result = CQ_ATTEMPT_FAILED;
-    while (true) {
-        if (cancel_requested) {
-            LOG_INFO("Queue cancelled while connecting");
-            result = CQ_ATTEMPT_NONE;
-            break;
-        }
-        if (!kvqmbt_bluetooth_state()) {
-            LOG_INFO("Bluetooth turned off, dropping the remaining devices");
-            cancel_requested = true;
-            result = CQ_ATTEMPT_NONE;
-            break;
-        }
-
-        int ret = ksceBtStartConnect(device->mac0, device->mac1);
-
-        switch (cq_classify_start(ret)) {
-            case CQ_START_QUEUED:
-                result = wait_attempt_result();
-                if (result == CQ_ATTEMPT_NONE) {
-                    if (cancel_requested) {
-                        LOG_INFO("Queue cancelled while waiting for mac0=0x%08X", device->mac0);
-                    } else {
-                        // Timed out: count it as a failure and make sure the stack is not left half-open.
-                        LOG_WARN("Connect timed out for mac0=0x%08X mac1=0x%08X", device->mac0, device->mac1);
-                        ksceBtStartDisconnect(device->mac0, device->mac1);
-                        result = CQ_ATTEMPT_FAILED;
-                    }
-                }
-                goto finished;
-
-            case CQ_START_RETRY_BUSY:
-                if (cq_can_retry_busy(retries)) {
-                    retries++;
-                    LOG_DEBUG(0, "ksceBtStartConnect busy, retry %d/%d", retries, CQ_BUSY_RETRIES);
-                    ksceKernelDelayThread(CQ_BUSY_BACKOFF_US);
-                    continue;
-                }
-                LOG_WARN("ksceBtStartConnect still busy, skipping mac0=0x%08X", device->mac0);
-                result = CQ_ATTEMPT_NONE;
-                goto finished;
-
-            case CQ_START_SKIP_NOT_CONNECTABLE:
-                LOG_INFO("Device only accepts device-initiated connections, skipping mac0=0x%08X", device->mac0);
-                result = CQ_ATTEMPT_NONE;
-                goto finished;
-
-            case CQ_START_FAILED:
-            default:
-                LOG_ERROR("ksceBtStartConnect failed with 0x%08X for mac0=0x%08X", ret, device->mac0);
-                result = CQ_ATTEMPT_FAILED;
-                goto finished;
-        }
+    if (disconnect) {
+        result = attempt_disconnect(device);
+    } else {
+        result = attempt_connect(device);
     }
 
-finished:
     atomic_store(&attempted_mac0, 0);
     atomic_store(&attempted_mac1, 0);
 
@@ -447,15 +510,21 @@ void cq_on_bt_event(const SceBtEvent* event) {
         return;
     }
 
+    const bool disconnect = (queue_mode == VQMBT_QUEUE_MODE_DISCONNECT);
+
     switch (event->id) {
         case VQMBT_SCE_BT_EVENT_CONNECT_RESULT:
+            if (disconnect) {
+                break;
+            }
             // unk1 == 0 is success; every other status (timeout, refused, aborted...) is a failure.
             atomic_store(&attempt_result, event->unk1 == 0x00 ? CQ_ATTEMPT_SUCCESS : CQ_ATTEMPT_FAILED);
             ksceKernelSetEventFlag(uid_bt_flag, BT_FLAG_BIT);
             break;
 
         case VQMBT_SCE_BT_EVENT_DISCONNECT:
-            atomic_store(&attempt_result, CQ_ATTEMPT_FAILED);
+            // A disconnect event completes a disconnect request, and fails a connect request.
+            atomic_store(&attempt_result, disconnect ? CQ_ATTEMPT_SUCCESS : CQ_ATTEMPT_FAILED);
             ksceKernelSetEventFlag(uid_bt_flag, BT_FLAG_BIT);
             break;
 
@@ -480,10 +549,14 @@ void cq_abort(void) {
 /**
  * Syscall: start one run of the queue.
  *
+ * @param mode Connect or disconnect every candidate device.
  * @return 0 when a run was queued, VQMBT_ERROR_QUEUE_RUNNING if one is already active,
  *         VQMBT_ERROR_BLUETOOTH_OFF if bluetooth is disabled, negative error otherwise.
  */
-int kvqmbt_queue_start(void) {
+int kvqmbt_queue_start(VqmbtQueueMode mode) {
+    if (mode != VQMBT_QUEUE_MODE_CONNECT && mode != VQMBT_QUEUE_MODE_DISCONNECT) {
+        return VQMBT_ERROR_INVALID_ARGUMENT;
+    }
     if (!run_thread || uid_tick_flag < 0) {
         LOG_ERROR("Queue is not initialised");
         return VQMBT_ERROR_NOT_READY;
@@ -502,8 +575,11 @@ int kvqmbt_queue_start(void) {
         return VQMBT_ERROR_BLUETOOTH_OFF;
     }
 
+    queue_mode = mode;
+
     lock();
     status.state = VQMBT_QUEUE_RUNNING;
+    status.mode = mode;
     status.total = 0;
     status.done = 0;
     status.connected = 0;
@@ -520,7 +596,7 @@ int kvqmbt_queue_start(void) {
         return VQMBT_ERROR_KERNEL_SIDE;
     }
 
-    LOG_INFO("Queue started");
+    LOG_INFO("Queue started (mode=%d)", mode);
     return 0;
 }
 

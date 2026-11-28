@@ -85,7 +85,7 @@ static void test_current_language(void** state) {
 
     i18n_init();
     assert_int_equal(i18n_current_index(), I18N_SYS_LANG_EN);
-    assert_true(wcscmp(i18n_current(I18N_TITLE), L"Bluetooth Devices") == 0);
+    assert_true(wcscmp(i18n_current(I18N_TITLE), L"Bluetooth devices") == 0);
 }
 
 /**

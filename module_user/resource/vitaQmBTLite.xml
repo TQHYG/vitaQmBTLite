@@ -1,50 +1,60 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  Row injected into the PS Vita Quick Menu, between the quick setting tiles and the brightness
-  slidebar.
+  Bluetooth block injected into the PS Vita Quick Menu.
 
-  Layout and materials are copied from GrapheneCt/PSVshellPlus (PSVshellPlus_Shell/RES_RCO/
-  psvshell_plugin.xml), which puts a native-looking block into the same Quick Menu box:
+  Structure and materials copied from GrapheneCt/PSVshellPlus (PSVshellPlus_Shell/RES_RCO/
+  psvshell_plugin.xml), which puts a native block into the same Quick Menu box:
 
-    - the row is a `group` with `layout_hint size="728, 70, 0"`, exactly like the system rows;
-    - an icon is a `plane` carrying a texture with `scale_mode_x/y="1"`, anchored with `anchor="1, 4"`,
-      i.e. left edge, vertically centred;
-    - texts use `align="1, 0"`, `adjust="2, 2"`, `anchor="1, 4"`, so `pos` is relative to the row's
-      left edge and vertical centre;
-    - the action is a native `button` styled with `_common_default_style_button`, which is what gives
-      it the system chrome and font instead of a custom material;
-    - the separator line is not part of this template: it is created at runtime from the impose plugin
-      (see quickmenu_row.cpp), the way PSVshellPlus does it.
+    - each row is a `group` with layout_hint size="728, 70, 0";
+    - icons are a `plane` carrying a texture with scale_mode_x/y="1", anchored `anchor="1, 4"`
+      (left edge, vertically centred), which is how the built-in rows align theirs;
+    - text uses align="1, 0" / align="2, 0" with adjust="2, 2" anchor="1, 4", so `pos` is relative to
+      the row's left/right edge and its vertical centre;
+    - buttons use the system style `_common_default_style_button`, which brings the native chrome,
+      focus behaviour and button font;
+    - the separator is created at runtime from the impose plugin (see bt_impose.cpp), the way
+      PSVshellPlus does it.
 
-  Widget ids here must match the constants in src/quickmenu_row.cpp.
+  Row 1: icon + title on the left, status text on the right.
+  Row 2: two native buttons on the right, plus a busy indicator while a queue runs.
+
+  Widget ids here must match the constants in src/bt_impose.cpp.
 -->
 <resource version="0.1" type="normal" id="vitaQmBTLite_ui">
     <pagetable/>
 
     <templatetable>
-        <template fast_open="1" id="vqmbt_row_template">
-            <group id="vqmbt_row">
+        <template fast_open="1" id="vqmbt_template">
+            <group id="vqmbt_row_devices">
                 <layout_hint size="728, 70, 0"/>
 
                 <plane style="style_icon" texture="texture_bt">
                     <layout_hint anchor="1, 4" pos="0, 0"/>
                 </plane>
 
-                <text style="style_title" id="vqmbt_title">
-                    <layout_hint align="1, 0" adjust="2, 2" anchor="1, 4" pos="44, -11"/>
+                <text style="style_title" id="vqmbt_title" label="">
+                    <layout_hint align="1, 0" adjust="2, 2" anchor="1, 4" pos="56, 0"/>
                 </text>
 
-                <text style="style_status" id="vqmbt_status">
-                    <layout_hint align="1, 0" adjust="2, 2" anchor="1, 4" pos="44, 12"/>
+                <text style="style_status" id="vqmbt_status" label="">
+                    <layout_hint align="2, 0" adjust="2, 2" anchor="2, 4" pos="-16, 0"/>
                 </text>
+            </group>
 
-                <button style="_common_default_style_button" id="vqmbt_button" label="">
-                    <layout_hint align="2, 0" size="150, 48" anchor="2, 4" pos="-7, 0"/>
-                </button>
+            <group id="vqmbt_row_actions">
+                <layout_hint size="728, 70, 0"/>
 
                 <busyindicator id="vqmbt_busy">
-                    <layout_hint align="2, 0" size="48, 48" anchor="2, 4" pos="-170, 0"/>
+                    <layout_hint align="2, 0" size="44, 44" anchor="2, 4" pos="-352, 0"/>
                 </busyindicator>
+
+                <button style="_common_default_style_button" id="vqmbt_btn_connect" label="">
+                    <layout_hint align="2, 0" size="150, 48" anchor="2, 4" pos="-192, 0"/>
+                </button>
+
+                <button style="_common_default_style_button" id="vqmbt_btn_disconnect" label="">
+                    <layout_hint align="2, 0" size="150, 48" anchor="2, 4" pos="-16, 0"/>
+                </button>
             </group>
         </template>
     </templatetable>
@@ -60,14 +70,13 @@
         </style_text>
 
         <style_text textobj="status_obj" id="style_status">
-            <textobj font_size="19" max_line_count="1" align_x="0" align_y="0" color="0.78,0.82,0.88,1"
-                     id="status_obj"/>
+            <textobj font_size="24" max_line_count="1" align_x="2" align_y="0" color="1,1,1,1" id="status_obj"/>
         </style_text>
     </styletable>
 
     <stringtable/>
 
     <texturetable>
-        <texture src="texture/bt.png" compress="on" id="texture_bt" type="texture/png"/>
+        <texture src="texture/bt.png" id="texture_bt" type="texture/png"/>
     </texturetable>
 </resource>

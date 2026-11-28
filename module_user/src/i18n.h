@@ -16,7 +16,7 @@ this program. If not, see <https://www.gnu.org/licenses/>.
 
 /******************************************************************************
  * @file
- * @brief UI strings for the Quick Menu row.
+ * @brief UI strings for the Quick Menu block.
  ******************************************************************************/
 
 #ifndef I18N_H
@@ -24,21 +24,21 @@ this program. If not, see <https://www.gnu.org/licenses/>.
 
 #include <wchar.h>
 
-/** Strings the row needs. Keep the order stable: tables are indexed by it. */
+/** Strings the block needs. Keep the order stable: tables are indexed by it. */
 typedef enum I18nStringId : int {
-    I18N_TITLE = 0,              // Section title, e.g. "Bluetooth Devices".
-    I18N_STATUS_BT_OFF,          // Bluetooth subsystem disabled.
-    I18N_STATUS_DISCONNECTED,    // Nothing connected, nothing paired.
-    I18N_STATUS_PAIRED_ONLY,     // Nothing connected, N devices paired: "%d".
-    I18N_STATUS_CONNECTED,       // One connected device: "%s".
-    I18N_STATUS_CONNECTED_MORE,  // Two or more connected: "%s" plus "%d".
-    I18N_STATUS_CONNECTING,      // Queue running: "%d/%d".
-    I18N_BUTTON_CONNECT,         // Right-hand button, idle.
-    I18N_BUTTON_CONNECTING,      // Right-hand button, queue running.
+    I18N_TITLE = 0,              // "Bluetooth devices"
+    I18N_STATUS_BT_OFF,          // Bluetooth subsystem disabled
+    I18N_STATUS_DISCONNECTED,    // Nothing connected
+    I18N_STATUS_CONNECTED,       // One connected device: "%s"
+    I18N_STATUS_CONNECTED_MORE,  // Several connected: "%s" plus "%d"
+    I18N_STATUS_CONNECTING,      // Connect queue running
+    I18N_STATUS_DISCONNECTING,   // Disconnect queue running
+    I18N_BUTTON_CONNECT_ALL,     // "Connect all"
+    I18N_BUTTON_DISCONNECT_ALL,  // "Disconnect all"
     I18N_STRING_COUNT,
 } I18nStringId;
 
-/** System language indices reported by sceRegMgrUtilityGetInt(0x37502, ...). */
+/** System language indices reported by sceRegMgrSystemParamGetInt(0x37502, ...). */
 typedef enum I18nLanguageIndex : int {
     I18N_SYS_LANG_JA = 0,
     I18N_SYS_LANG_EN = 1,
@@ -75,7 +75,7 @@ typedef enum I18nLanguageIndex : int {
 const wchar_t* i18n_lookup(int lang_index, I18nStringId id);
 
 /**
- * Read the system language and cache it for i18n_current().
+ * Read the system language and cache it for i18n_current() and i18n_current_index().
  */
 void i18n_init(void);
 

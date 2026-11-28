@@ -16,7 +16,7 @@ this program. If not, see <https://www.gnu.org/licenses/>.
 
 /******************************************************************************
  * @file
- * @brief Bluetooth state, queried on demand.
+ * @brief Bluetooth state, queried on demand from the shell main thread.
  ******************************************************************************/
 
 #include "bt_state.h"
@@ -26,27 +26,21 @@ this program. If not, see <https://www.gnu.org/licenses/>.
 
 #include "log.h"
 
-static _Atomic bool dirty = true;
-
-void bt_state_mark_dirty(void) { atomic_store(&dirty, true); }
-
-bool bt_state_take_dirty(void) { return atomic_exchange(&dirty, false); }
-
 /**
  * Whether a device state means "connected".
  *
  * @param state Value returned by ksceBtGetConnectingInfo().
  * @return True for the two connected states.
  */
-static bool is_connected(int state) {
+static bool is_linked(int state) {
     const int connected_hid = (state == (int)VQMBT_SCE_BT_STATE_CONNECTED_HID);
     const int connected = (state == (int)VQMBT_SCE_BT_STATE_CONNECTED);
     return (bool)(connected_hid | connected);
 }
 
-void bt_state_query(BtRenderState* out) {
+bool bt_state_query(BtRenderState* out) {
     if (out == NULL) {
-        return;
+        return false;
     }
 
     VqmbtDeviceInfo devices[VQMBT_MAX_DEVICES];
@@ -58,12 +52,12 @@ void bt_state_query(BtRenderState* out) {
     int count = kvqmbt_get_paired_devices(devices, VQMBT_MAX_DEVICES);
     if (count < 0) {
         LOG_ERROR("kvqmbt_get_paired_devices returned error 0x%08X", count);
-        count = 0;
+        return false;
     }
 
     out->ui.paired_count = count;
     for (int idx = 0; idx < count; idx++) {
-        if (!is_connected((int)devices[idx].state)) {
+        if (!is_linked((int)devices[idx].state)) {
             continue;
         }
         if (out->ui.connected_count == 0) {
@@ -78,28 +72,15 @@ void bt_state_query(BtRenderState* out) {
     int ret = kvqmbt_queue_status(&queue);
     if (ret < 0) {
         LOG_ERROR("kvqmbt_queue_status returned error 0x%08X", ret);
-        out->ui.queue_state = UI_QUEUE_DONE;
+        out->ui.queue_kind = UI_QUEUE_NONE;
+    } else if (queue.state == VQMBT_QUEUE_RUNNING) {
+        out->ui.queue_kind = queue.mode == VQMBT_QUEUE_MODE_DISCONNECT ? UI_QUEUE_DISCONNECT : UI_QUEUE_CONNECT;
     } else {
-        switch (queue.state) {
-            case VQMBT_QUEUE_RUNNING:
-                out->ui.queue_state = UI_QUEUE_RUNNING;
-                break;
-            case VQMBT_QUEUE_CANCELLED:
-                out->ui.queue_state = UI_QUEUE_CANCELLED;
-                break;
-            case VQMBT_QUEUE_DONE:
-                out->ui.queue_state = UI_QUEUE_DONE;
-                break;
-            case VQMBT_QUEUE_IDLE:
-            default:
-                out->ui.queue_state = UI_QUEUE_IDLE;
-                break;
-        }
-        out->ui.queue_done = queue.done;
-        out->ui.queue_total = queue.total;
+        out->ui.queue_kind = UI_QUEUE_NONE;
     }
 
-    LOG_DEBUG(0, "Snapshot: bt_on=%d paired=%d connected=%d queue=%d (%d/%d) name=\"%s\"", out->ui.bluetooth_on,
-              out->ui.paired_count, out->ui.connected_count, out->ui.queue_state, out->ui.queue_done, out->ui.queue_total,
-              out->name);
+    LOG_DEBUG(0, "Snapshot: bt_on=%d paired=%d connected=%d queue=%d name=\"%s\"", out->ui.bluetooth_on,
+              out->ui.paired_count, out->ui.connected_count, out->ui.queue_kind, out->name);
+
+    return true;
 }

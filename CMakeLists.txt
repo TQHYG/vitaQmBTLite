@@ -25,7 +25,7 @@ if(NOT UNIT_TESTING AND NOT DEFINED CMAKE_TOOLCHAIN_FILE)
   endif()
 endif()
 
-project(vitaQmBTLite VERSION 2.0.7 LANGUAGES C CXX)
+project(vitaQmBTLite VERSION 3.0.0 LANGUAGES C CXX)
 
 # Set compiler options.
 set(CMAKE_C_STANDARD 23)

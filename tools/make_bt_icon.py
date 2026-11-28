@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Render the Bluetooth glyph used by the Quick Menu row.
+"""Render the Bluetooth glyph used by the Quick Menu block.
 
-Pure standard library so it runs anywhere (no Pillow). Writes an RGBA PNG with a white glyph on a
-transparent background: PAF tints it with the plane colour, so white is what we want.
+Drawn as white line art on a transparent background, matching the material of the built-in Quick Menu
+icons (thin strokes, no background tile). Pure standard library, no Pillow.
 
 Usage: make_bt_icon.py <output png> [size]
 """
@@ -13,37 +13,39 @@ import struct
 import sys
 import zlib
 
-SIZE = 64
-STROKE = 6.0  # Line thickness in pixels (at 64x64).
+SIZE = 96
+STROKE = 8.0  # Line thickness in pixels (at 96x96).
 
 
-def line(points: list[tuple[float, float]], a: tuple[float, float], b: tuple[float, float], steps: int = 256) -> None:
+def line(points: list[tuple[float, float]], a: tuple[float, float], b: tuple[float, float], steps: int = 384) -> None:
     for step in range(steps + 1):
         t = step / steps
         points.append((a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t))
 
 
 def glyph(size: int) -> list[tuple[float, float]]:
-    """Bluetooth rune: a vertical stem crossed by two diagonals (the classic bind rune)."""
-    scale = size / 64.0
-    s = lambda value: value * scale  # noqa: E731 - tiny local helper
+    """Bluetooth bind rune: a vertical stem crossed by two diagonals."""
+    scale = size / 96.0
+
+    def s(value: float) -> float:
+        return value * scale
 
     points: list[tuple[float, float]] = []
-    # Vertical stem.
-    line(points, (s(32), s(6)), (s(32), s(58)))
+    # Stem.
+    line(points, (s(48), s(10)), (s(48), s(86)))
     # Upper half: top -> right vertex -> down-left across the stem.
-    line(points, (s(32), s(6)), (s(50), s(21)))
-    line(points, (s(50), s(21)), (s(14), s(45)))
+    line(points, (s(48), s(10)), (s(74), s(31)))
+    line(points, (s(74), s(31)), (s(22), s(65)))
     # Lower half: bottom -> right vertex -> up-left across the stem.
-    line(points, (s(32), s(58)), (s(50), s(43)))
-    line(points, (s(50), s(43)), (s(14), s(19)))
+    line(points, (s(48), s(86)), (s(74), s(65)))
+    line(points, (s(74), s(65)), (s(22), s(31)))
     return points
 
 
 def render(size: int) -> bytes:
     pixels = bytearray(size * size * 4)
     points = glyph(size)
-    half = STROKE * size / 64.0 / 2.0
+    half = STROKE * size / 96.0 / 2.0
     radius = int(half) + 1
 
     for px, py in points:

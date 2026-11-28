@@ -32,7 +32,7 @@ this program. If not, see <https://www.gnu.org/licenses/>.
 
 #include "sce_const.h"
 
-#define VQMBT_ABI_VERSION 2
+#define VQMBT_ABI_VERSION 3
 #define VQMBT_MAX_DEVICES 8  // Maximum number of bluetooth devices supported by the plugin.
 
 // Error codes.
@@ -56,7 +56,13 @@ typedef struct VqmbtDeviceInfo {
     VqmbtInferredDevState state;
 } VqmbtDeviceInfo;
 
-// State of the "connect every paired device" background queue.
+// What the background queue does.
+typedef enum VqmbtQueueMode : int {
+    VQMBT_QUEUE_MODE_CONNECT = 0,     // connect every paired, currently disconnected device
+    VQMBT_QUEUE_MODE_DISCONNECT = 1,  // disconnect every currently connected device
+} VqmbtQueueMode;
+
+// State of the background queue.
 typedef enum VqmbtQueueState : int {
     VQMBT_QUEUE_IDLE = 0,   // Never started, or reset after a finished run.
     VQMBT_QUEUE_RUNNING,    // Worker thread is walking the device list.
@@ -66,12 +72,13 @@ typedef enum VqmbtQueueState : int {
 
 typedef struct VqmbtQueueStatus {
     VqmbtQueueState state;
+    VqmbtQueueMode mode;    // What the current/last run was asked to do.
     int total;              // Devices we are going to try.
     int done;               // Devices already handled.
-    int connected;          // Attempts that ended up connected.
+    int connected;          // Attempts that succeeded (connected or disconnected).
     int failed;             // Attempts that failed or timed out.
     int skipped;            // Devices skipped (already connected, not connectable, busy...).
-    unsigned int cur_mac0;  // Device currently being connected (both 0 when idle).
+    unsigned int cur_mac0;  // Device currently being handled (both 0 when idle).
     unsigned int cur_mac1;
 } VqmbtQueueStatus;
 
@@ -108,7 +115,7 @@ int kvqmbt_get_paired_devices(VqmbtDeviceInfo* info, int info_size);
 bool kvqmbt_bluetooth_state(void);
 
 // connect_queue.c syscalls.
-int kvqmbt_queue_start(void);
+int kvqmbt_queue_start(VqmbtQueueMode mode);
 int kvqmbt_queue_cancel(void);
 int kvqmbt_queue_status(VqmbtQueueStatus* status_out);
 VqmbtQueueState kvqmbt_queue_state(void);

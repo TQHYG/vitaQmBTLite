@@ -16,7 +16,7 @@ this program. If not, see <https://www.gnu.org/licenses/>.
 
 /******************************************************************************
  * @file
- * @brief UI strings for the Quick Menu row.
+ * @brief UI strings for the Quick Menu block.
  *
  * Four languages are translated (English, Japanese, Simplified and Traditional Chinese); every other
  * system language falls back to English.
@@ -34,51 +34,51 @@ this program. If not, see <https://www.gnu.org/licenses/>.
 #define REGMGR_SYSTEM_LANGUAGE 0x37502
 
 static const wchar_t* const STRINGS_EN[I18N_STRING_COUNT] = {
-    [I18N_TITLE] = L"Bluetooth Devices",
+    [I18N_TITLE] = L"Bluetooth devices",
     [I18N_STATUS_BT_OFF] = L"Bluetooth is off",
     [I18N_STATUS_DISCONNECTED] = L"Not connected",
-    [I18N_STATUS_PAIRED_ONLY] = L"Not connected (%d paired)",
     [I18N_STATUS_CONNECTED] = L"Connected: %s",
     [I18N_STATUS_CONNECTED_MORE] = L"Connected: %s (+%d)",
-    [I18N_STATUS_CONNECTING] = L"Connecting %d/%d",
-    [I18N_BUTTON_CONNECT] = L"Connect all",
-    [I18N_BUTTON_CONNECTING] = L"Connecting\u2026",
+    [I18N_STATUS_CONNECTING] = L"Connecting\u2026",
+    [I18N_STATUS_DISCONNECTING] = L"Disconnecting\u2026",
+    [I18N_BUTTON_CONNECT_ALL] = L"Connect all",
+    [I18N_BUTTON_DISCONNECT_ALL] = L"Disconnect all",
 };
 
 static const wchar_t* const STRINGS_JA[I18N_STRING_COUNT] = {
     [I18N_TITLE] = L"Bluetooth \u30c7\u30d0\u30a4\u30b9",
     [I18N_STATUS_BT_OFF] = L"Bluetooth \u306f\u30aa\u30d5\u3067\u3059",
     [I18N_STATUS_DISCONNECTED] = L"\u672a\u63a5\u7d9a",
-    [I18N_STATUS_PAIRED_ONLY] = L"\u672a\u63a5\u7d9a\uff08%d \u53f0\u30da\u30a2\u30ea\u30f3\u30b0\u6e08\u307f\uff09",
-    [I18N_STATUS_CONNECTED] = L"\u63a5\u7d9a\u6e08\u307f\uff1a%s",
-    [I18N_STATUS_CONNECTED_MORE] = L"\u63a5\u7d9a\u6e08\u307f\uff1a%s (+%d)",
-    [I18N_STATUS_CONNECTING] = L"\u63a5\u7d9a\u3057\u3066\u3044\u307e\u3059 %d/%d",
-    [I18N_BUTTON_CONNECT] = L"\u3059\u3079\u3066\u63a5\u7d9a",
-    [I18N_BUTTON_CONNECTING] = L"\u63a5\u7d9a\u4e2d\u2026",
+    [I18N_STATUS_CONNECTED] = L"\u63a5\u7d9a\u4e2d\uff1a%s",
+    [I18N_STATUS_CONNECTED_MORE] = L"\u63a5\u7d9a\u4e2d\uff1a%s (+%d)",
+    [I18N_STATUS_CONNECTING] = L"\u63a5\u7d9a\u3057\u3066\u3044\u307e\u3059\u2026",
+    [I18N_STATUS_DISCONNECTING] = L"\u5207\u65ad\u3057\u3066\u3044\u307e\u3059\u2026",
+    [I18N_BUTTON_CONNECT_ALL] = L"\u3059\u3079\u3066\u63a5\u7d9a",
+    [I18N_BUTTON_DISCONNECT_ALL] = L"\u3059\u3079\u3066\u5207\u65ad",
 };
 
 static const wchar_t* const STRINGS_ZH_HANS[I18N_STRING_COUNT] = {
     [I18N_TITLE] = L"\u84dd\u7259\u8bbe\u5907",
     [I18N_STATUS_BT_OFF] = L"\u84dd\u7259\u5df2\u5173\u95ed",
     [I18N_STATUS_DISCONNECTED] = L"\u672a\u8fde\u63a5",
-    [I18N_STATUS_PAIRED_ONLY] = L"\u672a\u8fde\u63a5\uff08%d \u53f0\u5df2\u914d\u5bf9\uff09",
-    [I18N_STATUS_CONNECTED] = L"\u5df2\u8fde\u63a5\uff1a%s",
-    [I18N_STATUS_CONNECTED_MORE] = L"\u5df2\u8fde\u63a5\uff1a%s (+%d)",
-    [I18N_STATUS_CONNECTING] = L"\u6b63\u5728\u8fde\u63a5 %d/%d",
-    [I18N_BUTTON_CONNECT] = L"\u8fde\u63a5\u6240\u6709\u8bbe\u5907",
-    [I18N_BUTTON_CONNECTING] = L"\u8fde\u63a5\u4e2d\u2026",
+    [I18N_STATUS_CONNECTED] = L"\u5df2\u8fde\u63a5%s",
+    [I18N_STATUS_CONNECTED_MORE] = L"\u5df2\u8fde\u63a5%s (+%d)",
+    [I18N_STATUS_CONNECTING] = L"\u6b63\u5728\u8fde\u63a5\u2026",
+    [I18N_STATUS_DISCONNECTING] = L"\u6b63\u5728\u65ad\u5f00\u2026",
+    [I18N_BUTTON_CONNECT_ALL] = L"\u8fde\u63a5\u5168\u90e8",
+    [I18N_BUTTON_DISCONNECT_ALL] = L"\u65ad\u5f00\u5168\u90e8",
 };
 
 static const wchar_t* const STRINGS_ZH_HANT[I18N_STRING_COUNT] = {
     [I18N_TITLE] = L"\u85cd\u7259\u88dd\u7f6e",
     [I18N_STATUS_BT_OFF] = L"\u85cd\u7259\u5df2\u95dc\u9589",
     [I18N_STATUS_DISCONNECTED] = L"\u672a\u9023\u7dda",
-    [I18N_STATUS_PAIRED_ONLY] = L"\u672a\u9023\u7dda\uff08\u5df2\u914d\u5c0d %d \u53f0\uff09",
-    [I18N_STATUS_CONNECTED] = L"\u5df2\u9023\u7dda\uff1a%s",
-    [I18N_STATUS_CONNECTED_MORE] = L"\u5df2\u9023\u7dda\uff1a%s (+%d)",
-    [I18N_STATUS_CONNECTING] = L"\u6b63\u5728\u9023\u7dda %d/%d",
-    [I18N_BUTTON_CONNECT] = L"\u9023\u7dda\u6240\u6709\u88dd\u7f6e",
-    [I18N_BUTTON_CONNECTING] = L"\u9023\u7dda\u4e2d\u2026",
+    [I18N_STATUS_CONNECTED] = L"\u5df2\u9023\u7dda%s",
+    [I18N_STATUS_CONNECTED_MORE] = L"\u5df2\u9023\u7dda%s (+%d)",
+    [I18N_STATUS_CONNECTING] = L"\u6b63\u5728\u9023\u7dda\u2026",
+    [I18N_STATUS_DISCONNECTING] = L"\u6b63\u5728\u65b7\u958b\u2026",
+    [I18N_BUTTON_CONNECT_ALL] = L"\u9023\u7dda\u5168\u90e8",
+    [I18N_BUTTON_DISCONNECT_ALL] = L"\u65b7\u958b\u5168\u90e8",
 };
 
 /** Cached system language index. Defaults to English. */

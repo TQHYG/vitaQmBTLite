@@ -7,6 +7,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.0.0] - 2026-08-28
+
+Rebuilt the user module's UI layer from scratch following GrapheneCt's PSVshellPlus, and added the
+reverse operation (disconnect all).
+
+### Changed
+
+- **Bootstrap** now matches PSVshellPlus (`PSVshellPlus_Shell/main.cpp`) instead of a background thread
+  that slept 5 s and then polled: `module_start` only validates the install and hooks the
+  `sceAVConfigRegisterCallback` import of SceShell; when the shell calls it we load our `.rco` on the
+  main thread, resolve the impose root through `power_manage_plugin` and hook
+  `paf_system_SupportsWiredEthernet`; that hook registers a one-shot main-thread task that builds the
+  block when the Quick Menu opens. No thread, no polling, no sleep.
+- **Block lifecycle** is an `Impose`-style object (`BtImpose`): it owns the widgets it added, refreshes
+  itself from a single main-thread update callback at 4 Hz, and deletes itself as soon as the Quick
+  Menu box is gone.
+- **UI** is a two-row block with standard font sizes: row 1 is the bluetooth icon plus "Bluetooth
+  devices" on the left and the状态 text on the right; row 2 holds two native buttons ("Connect all",
+  "Disconnect all") and a busy indicator. Both buttons are locked while a queue runs and disabled when
+  bluetooth is off; the status line is what reports progress.
+- Buttons are real `_common_default_style_button` widgets bound to `ButtonBase::CB_BTN_DECIDE` and
+  enabled/disabled with `ButtonBase::Enable()/Disable()`, so they get the system chrome, focus ring and
+  button font.
+- The separator is created from the impose plugin with its own separator style, the way PSVshellPlus
+  does it, so it looks identical to the built-in lines.
+- The bluetooth glyph was redrawn as white line art at 96x96 (matching the material of the built-in
+  Quick Menu icons) and is no longer texture-compressed.
+- `quickmenu_row.cpp`, `sce_shell.c`, `kmod_event.c` and the diagnostic build variants are gone; the
+  user module is now `main.cpp` plus `bt_impose.cpp` and the unchanged pure-logic files.
+
+### Added
+
+- "Disconnect all": the kernel queue gained a mode, so it can walk the connected devices and call
+  `ksceBtStartDisconnect()` on each one, waiting for the matching event. ABI bumped to 3.
+
 ## [2.0.7] - 2026-08-25
 
 ### Changed

@@ -16,7 +16,7 @@ this program. If not, see <https://www.gnu.org/licenses/>.
 
 /******************************************************************************
  * @file
- * @brief Turning a bluetooth snapshot into what the Quick Menu row shows.
+ * @brief Turning a bluetooth snapshot into what the Quick Menu block shows.
  ******************************************************************************/
 
 #include "ui_state.h"
@@ -30,6 +30,9 @@ this program. If not, see <https://www.gnu.org/licenses/>.
 /**
  * Decode one UTF-8 sequence.
  *
+ * Every continuation read is guarded against the terminator, so invalid input degrades to '?' instead
+ * of reading past the string.
+ *
  * @param src Source bytes.
  * @param out_cp Receives the code point.
  * @return Number of bytes consumed (never 0).
@@ -41,7 +44,6 @@ static int utf8_next(const char* src, unsigned int* out_cp) {
         *out_cp = s[0];
         return 1;
     }
-    // Every continuation read is guarded by "not the terminator" so we never read past the string.
     if ((s[0] & 0xE0) == 0xC0 && s[1] != 0 && (s[1] & 0xC0) == 0x80) {
         *out_cp = ((unsigned int)(s[0] & 0x1F) << 6) | (s[1] & 0x3F);
         return 2;
@@ -79,21 +81,17 @@ int ui_utf8_to_wchar(const char* utf8, int max_chars, wchar_t* buffer, int capac
         cursor += size;
 
         if (max_chars >= 0 && chars >= max_chars) {
-            // Abbreviated: replace the rest with a single ellipsis.
-            if (written + 1 >= capacity) {
-                break;
+            if (written + 1 < capacity) {
+                buffer[written++] = (wchar_t)ELLIPSIS_CHAR;
             }
-            buffer[written++] = (wchar_t)ELLIPSIS_CHAR;
             break;
         }
-
         if (written + 1 >= capacity) {
             break;
         }
 #if WCHAR_MAX < 0x10000
-        // 16-bit wchar_t cannot represent characters outside the BMP.
         if (code_point > 0xFFFF) {
-            code_point = '?';
+            code_point = '?';  // 16-bit wchar_t cannot represent characters outside the BMP.
         }
 #endif
         buffer[written++] = (wchar_t)code_point;
@@ -109,13 +107,12 @@ void ui_compute(const UiSnapshot* snapshot, UiViewModel* view_model) {
         return;
     }
 
-    // Defaults: something to show no matter what.
+    // Defaults: nothing connected, nothing to do.
     view_model->status_text = I18N_STATUS_DISCONNECTED;
     view_model->name = NULL;
     view_model->number = 0;
-    view_model->number2 = 0;
-    view_model->button_text = I18N_BUTTON_CONNECT;
-    view_model->button_enabled = false;
+    view_model->connect_enabled = false;
+    view_model->disconnect_enabled = false;
     view_model->busy = false;
 
     if (!snapshot->bluetooth_on) {
@@ -123,11 +120,9 @@ void ui_compute(const UiSnapshot* snapshot, UiViewModel* view_model) {
         return;
     }
 
-    if (snapshot->queue_state == UI_QUEUE_RUNNING) {
-        view_model->status_text = I18N_STATUS_CONNECTING;
-        view_model->number = snapshot->queue_done;
-        view_model->number2 = snapshot->queue_total;
-        view_model->button_text = I18N_BUTTON_CONNECTING;
+    if (snapshot->queue_kind != UI_QUEUE_NONE) {
+        view_model->status_text =
+            snapshot->queue_kind == UI_QUEUE_CONNECT ? I18N_STATUS_CONNECTING : I18N_STATUS_DISCONNECTING;
         view_model->busy = true;
         return;
     }
@@ -140,48 +135,13 @@ void ui_compute(const UiSnapshot* snapshot, UiViewModel* view_model) {
         } else {
             view_model->status_text = I18N_STATUS_CONNECTED;
         }
-    } else if (snapshot->paired_count > 0) {
-        view_model->status_text = I18N_STATUS_PAIRED_ONLY;
-        view_model->number = snapshot->paired_count;
+        view_model->disconnect_enabled = true;
+        view_model->connect_enabled = snapshot->paired_count > snapshot->connected_count;
+        return;
     }
 
-    // Only offer the button when there is actually something left to connect.
-    view_model->button_enabled = snapshot->paired_count > snapshot->connected_count;
-}
-
-/**
- * Append a decimal number.
- *
- * @param buffer Output buffer.
- * @param capacity Capacity in wchar_t.
- * @param written Characters written so far.
- * @param value Value to append.
- * @return Updated character count, or -1 when the buffer is full.
- */
-static int append_number(wchar_t* buffer, int capacity, int written, int value) {
-    wchar_t digits[16];
-    int count = 0;
-    unsigned int magnitude = value < 0 ? (unsigned int)(-value) : (unsigned int)value;
-
-    do {
-        digits[count++] = (wchar_t)(L'0' + (magnitude % 10U));
-        magnitude /= 10U;
-    } while (magnitude != 0U && count < (int)(sizeof(digits) / sizeof(digits[0])));
-
-    if (value < 0) {
-        if (written + 1 >= capacity) {
-            return -1;
-        }
-        buffer[written++] = L'-';
-    }
-    while (count > 0) {
-        if (written + 1 >= capacity) {
-            return -1;
-        }
-        buffer[written++] = digits[--count];
-    }
-
-    return written;
+    // Nothing connected: only "connect all" makes sense, and only if something is paired.
+    view_model->connect_enabled = snapshot->paired_count > 0;
 }
 
 /**
@@ -222,6 +182,42 @@ static int append_wide(wchar_t* buffer, int capacity, int written, const wchar_t
 }
 
 /**
+ * Append a decimal number.
+ *
+ * @param buffer Output buffer.
+ * @param capacity Capacity in wchar_t.
+ * @param written Characters written so far.
+ * @param value Value to append.
+ * @return Updated character count, or -1 when there is no room left.
+ */
+static int append_number(wchar_t* buffer, int capacity, int written, int value) {
+    wchar_t digits[16];
+    int count = 0;
+    unsigned int magnitude = value < 0 ? (unsigned int)(-value) : (unsigned int)value;
+
+    do {
+        digits[count++] = (wchar_t)(L'0' + (magnitude % 10U));
+        magnitude /= 10U;
+    } while (magnitude != 0U && count < (int)(sizeof(digits) / sizeof(digits[0])));
+
+    int out = written;
+    if (value < 0) {
+        out = append_char(buffer, capacity, out, L'-');
+        if (out < 0) {
+            return -1;
+        }
+    }
+    while (count > 0) {
+        out = append_char(buffer, capacity, out, digits[--count]);
+        if (out < 0) {
+            return -1;
+        }
+    }
+
+    return out;
+}
+
+/**
  * Append a device name, abbreviated to UI_NAME_MAX_CHARS.
  *
  * @param buffer Output buffer.
@@ -237,87 +233,47 @@ static int append_name(wchar_t* buffer, int capacity, int written, const char* n
     return append_wide(buffer, capacity, written, name_buffer);
 }
 
-/**
- * Expand a template into a buffer.
- *
- * Supported placeholders: %s (UTF-8, abbreviated), %d / %u (numeric arguments, consumed in order), %%.
- *
- * @param template_wide Template from the i18n table.
- * @param name UTF-8 argument for %s.
- * @param number Argument for %d.
- * @param number2 Argument for %u.
- * @param buffer Output buffer.
- * @param capacity Capacity in wchar_t.
- * @return Characters written (truncated when the buffer is too small), or -1 on invalid arguments.
- */
-static int expand(const wchar_t* template_wide, const char* name, int number, int number2, wchar_t* buffer,
-                  int capacity) {
-    if (template_wide == NULL || buffer == NULL || capacity <= 0) {
+int ui_render_status(const UiViewModel* view_model, int lang_index, wchar_t* buffer, int capacity) {
+    if (view_model == NULL || buffer == NULL || capacity <= 0) {
         return -1;
     }
 
+    const wchar_t* template_wide = i18n_lookup(lang_index, view_model->status_text);
     int written = 0;
-    int numeric_index = 0;
     for (const wchar_t* cursor = template_wide; *cursor != L'\0'; cursor++) {
         if (*cursor != L'%') {
-            const int next = append_char(buffer, capacity, written, *cursor);
-            if (next < 0) {
-                break;  // Buffer full: truncate, but never overflow.
+            written = append_char(buffer, capacity, written, *cursor);
+        } else {
+            cursor++;
+            switch (*cursor) {
+                case L's':
+                    written = append_name(buffer, capacity, written, view_model->name);
+                    break;
+                case L'd':
+                    written = append_number(buffer, capacity, written, view_model->number);
+                    break;
+                case L'%':
+                    written = append_char(buffer, capacity, written, L'%');
+                    break;
+                case L'\0':
+                    cursor--;  // Trailing '%': end the loop naturally.
+                    break;
+                default:
+                    written = append_char(buffer, capacity, written, L'%');
+                    if (written >= 0) {
+                        written = append_char(buffer, capacity, written, *cursor);
+                    }
+                    break;
             }
-            written = next;
-            continue;
         }
 
-        cursor++;
-        int next = written;
-        switch (*cursor) {
-            case L's':
-                next = append_name(buffer, capacity, written, name);
-                break;
-            case L'd':
-            case L'u':
-                // Numeric placeholders are positional: the first gets `number`, the second `number2`.
-                next = append_number(buffer, capacity, written, numeric_index == 0 ? number : number2);
-                numeric_index++;
-                break;
-            case L'%':
-                next = append_char(buffer, capacity, written, L'%');
-                break;
-            case L'\0':
-                cursor--;  // Trailing '%', end the loop naturally.
-                break;
-            default:
-                // Unknown placeholder: emit it verbatim so a bad table is visible, not silent.
-                next = append_char(buffer, capacity, written, L'%');
-                if (next >= 0) {
-                    next = append_char(buffer, capacity, next, *cursor);
-                }
-                break;
+        if (written < 0) {
+            // Buffer full: truncate the rest instead of failing, the row must still show something.
+            written = capacity - 1;
+            break;
         }
-
-        if (next < 0) {
-            break;  // Buffer full: truncate, but never overflow.
-        }
-        written = next;
     }
 
     buffer[written] = L'\0';
     return written;
-}
-
-int ui_render_status(const UiViewModel* view_model, int lang_index, wchar_t* buffer, int capacity) {
-    if (view_model == NULL) {
-        return -1;
-    }
-
-    return expand(i18n_lookup(lang_index, view_model->status_text), view_model->name, view_model->number,
-                  view_model->number2, buffer, capacity);
-}
-
-int ui_render_button(const UiViewModel* view_model, int lang_index, wchar_t* buffer, int capacity) {
-    if (view_model == NULL) {
-        return -1;
-    }
-
-    return expand(i18n_lookup(lang_index, view_model->button_text), NULL, 0, 0, buffer, capacity);
 }

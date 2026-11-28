@@ -69,21 +69,19 @@ Every CI run publishes two builds:
 | release | none                                                     |
 | debug   | writes `ux0:data/vitaQmBTLite.log` (Tsubomi/Cat-A-Log)   |
 
-Use the debug build when reporting a problem; the log contains the firmware NID, the hook address and a
-dump of the Quick Menu box children.
+Use the debug build when reporting a problem; the log records the bootstrap steps, the resource plugin
+load and every queue action.
 
-### Diagnostic stages (debug build)
+## Features
 
-The debug artifact also ships variants that boot progressively more of the plugin, so a boot problem
-can be bisected on hardware by pointing the config line at one of them:
-
-| File                        | Boots                                                        |
-| --------------------------- | ------------------------------------------------------------ |
-| `vitaQmBTLite_diag.suprx`   | only the SceShell read-only diagnostics                      |
-| `vitaQmBTLite.suprx`        | the Quick Menu row, appended at the end of the menu           |
-| `vitaQmBTLite_reorder.suprx`| same, plus moving the row in front of the brightness slidebar |
-
-`vitaQmBTLite.skprx` and `vitaQmBTLite.rco` are the same for all variants.
+- One native-looking block in the Quick Menu, right below the quick setting tiles:
+  - row 1: bluetooth icon + "Bluetooth devices" on the left, live status on the right
+    (`Bluetooth is off`, `Not connected`, `Connected: <name>`, `Connected: <name> (+N)`,
+    `Connecting…`, `Disconnecting…`);
+  - row 2: two native buttons, "Connect all" and "Disconnect all".
+- Both actions run on a kernel thread, one device at a time (`ksceBtStartConnect` only accepts one
+  host-initiated connection at a time), and keep going after the Quick Menu is closed. Buttons are
+  locked while a queue runs and disabled while bluetooth is off.
 
 ## Build
 

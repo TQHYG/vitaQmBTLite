@@ -16,11 +16,7 @@ this program. If not, see <https://www.gnu.org/licenses/>.
 
 /******************************************************************************
  * @file
- * @brief Bluetooth state, queried on demand.
- *
- * No cache and no locks: the kernel module owns the state, and only the shell main thread reads it
- * (that is also where every log line is written). A boot-time thread holding a mutex or writing to
- * the log file is what hung SceShell in 2.0.0/2.0.1, so there is nothing to share here.
+ * @brief Bluetooth state, queried on demand from the shell main thread.
  ******************************************************************************/
 
 #ifndef BT_STATE_H
@@ -38,22 +34,11 @@ typedef struct BtRenderState {
 } BtRenderState;
 
 /**
- * Flag that the bluetooth state may have changed. Callable from any thread.
- */
-void bt_state_mark_dirty(void);
-
-/**
- * Consume the dirty flag.
- *
- * @return True when the state changed since the last call.
- */
-bool bt_state_take_dirty(void);
-
-/**
  * Query the kernel module for a fresh snapshot and log it. Shell main thread only.
  *
  * @param out Receives the snapshot; out->ui.first_connected_name points into out->name.
+ * @return True when the kernel module answered, false when it is missing or bluetooth is unusable.
  */
-void bt_state_query(BtRenderState* out);
+bool bt_state_query(BtRenderState* out);
 
 #endif  // BT_STATE_H
