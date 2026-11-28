@@ -1,16 +1,17 @@
 #!/usr/bin/env python3
-"""Render the Bluetooth glyph used by the Quick Menu block.
+"""Render the Bluetooth icon used by the Quick Menu block.
 
-Drawn as white line art on a transparent background, matching the material of the built-in Quick Menu
-icons: flat (butt) stroke ends, sharp mitered vertices, no background tile, anti-aliased coverage.
+Matches the PS Vita Quick Menu section-header icon specification (Sony's impose_plugin.rco icons
+and GrapheneCt/PSVshellPlus's tex_icon_impose.png):
+
+  - 80x80 RGBA PNG, drawn at 1:1 surface size (`scale_mode_x/y="1"`, `anchor="1, 4" pos="0, 0"`),
+    with the visible glyph centered inside ~42px vertically so it lines up with the system rows;
+  - frosted white body (subtle top-to-bottom highlight, ~89% opacity) over a soft dark drop shadow,
+    matching the translucent material of the built-in Quick Menu icons;
+  - exact mitered Bluetooth rune geometry (no overlapping flat-capped rectangles at the peaks) with
+    8x8 supersampled anti-aliasing.
+
 Pure standard library, no Pillow.
-
-The proportions follow the system's own Bluetooth glyph: the two arrow vertices sit a quarter of the
-glyph height either side of the stem, which puts the arms at exactly 45 degrees and the crossing in
-the middle.
-
-The plane that draws this texture uses `scale_mode_x/y="1"` (SCALE_SURFACE), so the texture is drawn
-at its own pixel size -- the default output size is therefore the size the row wants.
 
 Usage: make_bt_icon.py <output png> [size]
 """
@@ -22,126 +23,91 @@ import struct
 import sys
 import zlib
 
-SIZE = 48
+SIZE = 80
 
-# Glyph geometry, in a 96x96 design space (scaled to the requested size).
-DESIGN_SIZE = 96.0
-GLYPH_TOP = 8.0
-GLYPH_BOTTOM = 88.0
-STEM_X = 48.0
+# Design space matches the native 80x80 Quick Menu section icon canvas.
+DESIGN_SIZE = 80.0
+CENTER_Y = 40.0
+OUTER_HALF_HEIGHT = 21.0  # Glyph spans y = 19..61 (42 px tall, matching tex_icon_impose.png).
+STROKE = 3.5
+ARM_REACH = 9.2  # Horizontal/vertical reach of the two left-pointing tails from the stem center.
 
-# Both ratios were measured off the console's own Bluetooth glyph: the arms sit 0.22 of the glyph
-# height either side of the stem (45 degrees, crossing in the glyph centre) and the stroke is about
-# 0.085 of the height, which leaves the two arrowheads a readable opening.
-HEIGHT = GLYPH_BOTTOM - GLYPH_TOP
-ARM = HEIGHT * 0.22
-STROKE = HEIGHT * 0.085
+# Material parameters calibrated against PSVshellPlus's tex_icon_impose.png (alpha ~227, soft shadow).
+BODY_ALPHA = 230.0 / 255.0
+SHADOW_ALPHA = 0.34
+SHADOW_OFFSET_X = 1.0
+SHADOW_OFFSET_Y = 1.8
+SHADOW_SIGMA = 1.25
 
 # Sub-samples per pixel and axis, for anti-aliasing.
 SUPERSAMPLE = 8
 
 
-def polylines() -> list[list[tuple[float, float]]]:
-    """The three strokes of the rune: stem, upper arrow, lower arrow."""
-    vertex_high = (STEM_X + ARM, GLYPH_TOP + ARM)
-    vertex_low = (STEM_X + ARM, GLYPH_BOTTOM - ARM)
-    end_low = (STEM_X - ARM, GLYPH_BOTTOM - ARM)
-    end_high = (STEM_X - ARM, GLYPH_TOP + ARM)
-    return [
-        [(STEM_X, GLYPH_TOP), vertex_high, end_low],
-        [(STEM_X, GLYPH_BOTTOM), vertex_low, end_high],
-        [(STEM_X, GLYPH_TOP), (STEM_X, GLYPH_BOTTOM)],
-    ]
+def build_geometry(size: int) -> tuple[list[tuple[tuple[float, float], ...]], list[tuple[tuple[float, float], ...]]]:
+    """Return (additive polygons, cutout triangles) in pixel coordinates."""
+    scale = size / DESIGN_SIZE
+    d = (STROKE * 0.5) * scale
+    k = d * math.sqrt(2.0)
+    cy = CENTER_Y * scale
+    outer_half_h = OUTER_HALF_HEIGHT * scale
 
+    # Exact centerline half-height so the sharp top/bottom miter tips land on cy +/- outer_half_h.
+    h = outer_half_h - d * (1.0 + math.sqrt(2.0))
+    half_h = h * 0.5
+    arm = ARM_REACH * scale
 
+    # Optical horizontal centering between the right arrow tips and the left diagonal tail tips.
+    right_extent = half_h + k
+    left_extent = arm + d / math.sqrt(2.0)
+    x_stem = (DESIGN_SIZE * 0.5) * scale - (right_extent - left_extent) * 0.5
 
-def unit(dx: float, dy: float) -> tuple[float, float]:
-    length = math.hypot(dx, dy)
-    if length < 1e-9:
-        return (0.0, 0.0)
-    return (dx / length, dy / length)
-
-
-def outer_corner(
-    vertex: tuple[float, float],
-    direction: tuple[float, float],
-    outward: tuple[float, float],
-    half: float,
-) -> tuple[float, float]:
-    """Corner of the stroke on the outside of a joint."""
-    ex, ey = direction
-    for nx, ny in ((ey, -ex), (-ey, ex)):
-        if nx * outward[0] + ny * outward[1] > 0.0:
-            break
-    return (vertex[0] + nx * half, vertex[1] + ny * half)
-
-
-def miter_polygon(
-    previous: tuple[float, float],
-    vertex: tuple[float, float],
-    following: tuple[float, float],
-    half: float,
-) -> tuple[tuple[float, float], ...] | None:
-    """Wedge that turns two butt-ended strokes into a sharp mitered vertex.
-
-    The polygon starts at the vertex itself so no sliver is left uncovered between the two stroke
-    end faces and the tip.
-    """
-    ax, ay = unit(previous[0] - vertex[0], previous[1] - vertex[1])
-    bx, by = unit(following[0] - vertex[0], following[1] - vertex[1])
-    ux, uy = unit(ax + bx, ay + by)
-    if ux == 0.0 and uy == 0.0:
-        return None
-
-    outward = (-ux, -uy)
-    sin_half = math.sqrt(max(0.0, (1.0 - (ax * bx + ay * by)) / 2.0))
-    if sin_half < 1e-6:
-        return None
-
-    tip = (vertex[0] + outward[0] * half / sin_half, vertex[1] + outward[1] * half / sin_half)
-    return (
-        vertex,
-        outer_corner(vertex, (ax, ay), outward, half),
-        tip,
-        outer_corner(vertex, (bx, by), outward, half),
+    # Outer silhouette of the stem + two right-hand arrowheads (single exact mitered polygon).
+    outer_body = (
+        (x_stem - d, cy - outer_half_h),
+        (x_stem + half_h + k, cy - half_h),
+        (x_stem + k, cy),
+        (x_stem + half_h + k, cy + half_h),
+        (x_stem - d, cy + outer_half_h),
     )
 
+    # Perpendicular half-vector for 45-degree arms.
+    p = d / math.sqrt(2.0)
 
-def build(size: int) -> tuple[list[tuple], list[tuple]]:
-    """Strokes (as thick segments) and miter wedges, in pixels."""
-    scale = size / DESIGN_SIZE
-    half = STROKE * scale / 2.0
-    segments: list[tuple] = []
-    miters: list[tuple] = []
+    # Upper-left diagonal arm (from stem center up-left, butt-capped at its outer tip).
+    ul_tip = (x_stem - arm, cy - arm)
+    arm_upper_left = (
+        (x_stem + p, cy - p),
+        (ul_tip[0] + p, ul_tip[1] - p),
+        (ul_tip[0] - p, ul_tip[1] + p),
+        (x_stem - p, cy + p),
+    )
 
-    for line in polylines():
-        points = [(x * scale, y * scale) for x, y in line]
-        for start, end in zip(points, points[1:]):
-            segments.append((start, end, half))
-        for index in range(1, len(points) - 1):
-            miter = miter_polygon(points[index - 1], points[index], points[index + 1], half)
-            if miter is not None:
-                miters.append(miter)
+    # Lower-left diagonal arm (from stem center down-left, butt-capped at its outer tip).
+    ll_tip = (x_stem - arm, cy + arm)
+    arm_lower_left = (
+        (x_stem - p, cy - p),
+        (ll_tip[0] - p, ll_tip[1] - p),
+        (ll_tip[0] + p, ll_tip[1] + p),
+        (x_stem + p, cy + p),
+    )
 
-    return segments, miters
+    # Two interior triangular cutouts of the upper and lower arrowheads.
+    cutout_upper = (
+        (x_stem + d, cy - h + d + k),
+        (x_stem + half_h - k, cy - half_h),
+        (x_stem + d, cy - d - k),
+    )
+    cutout_lower = (
+        (x_stem + d, cy + d + k),
+        (x_stem + half_h - k, cy + half_h),
+        (x_stem + d, cy + h - d - k),
+    )
 
-
-def in_segment(point: tuple[float, float], start, end, half: float) -> bool:
-    """Inside a thick segment with butt ends."""
-    ex, ey = end[0] - start[0], end[1] - start[1]
-    length_squared = ex * ex + ey * ey
-    px, py = point[0] - start[0], point[1] - start[1]
-    if length_squared <= 0.0:
-        return px * px + py * py <= half * half
-    t = (px * ex + py * ey) / length_squared
-    if t < 0.0 or t > 1.0:
-        return False
-    dx, dy = px - ex * t, py - ey * t
-    return dx * dx + dy * dy <= half * half
+    return [outer_body, arm_upper_left, arm_lower_left], [cutout_upper, cutout_lower]
 
 
-def in_polygon(point: tuple[float, float], polygon) -> bool:
-    """Even-odd point in polygon test."""
+def in_polygon(point: tuple[float, float], polygon: tuple[tuple[float, float], ...]) -> bool:
+    """Even-odd point-in-polygon test."""
     px, py = point
     inside = False
     count = len(polygon)
@@ -154,12 +120,13 @@ def in_polygon(point: tuple[float, float], polygon) -> bool:
     return inside
 
 
-def render(size: int) -> bytes:
-    segments, miters = build(size)
-    pixels = bytearray(size * size * 4)
+def sample_coverage(size: int) -> list[float]:
+    """Supersampled anti-aliased glyph coverage in [0.0, 1.0]."""
+    solids, cutouts = build_geometry(size)
+    coverage = [0.0] * (size * size)
     step = 1.0 / SUPERSAMPLE
-    offset = step / 2.0
-    samples = SUPERSAMPLE * SUPERSAMPLE
+    offset = step * 0.5
+    inv_samples = 1.0 / (SUPERSAMPLE * SUPERSAMPLE)
 
     for row in range(size):
         for column in range(size):
@@ -169,17 +136,105 @@ def render(size: int) -> bytes:
                 for sx in range(SUPERSAMPLE):
                     x = column + offset + sx * step
                     point = (x, y)
-                    if any(in_segment(point, *segment) for segment in segments) or any(
-                        in_polygon(point, miter) for miter in miters
+                    if any(in_polygon(point, poly) for poly in solids) and not any(
+                        in_polygon(point, hole) for hole in cutouts
                     ):
                         covered += 1
-            if covered == 0:
+            coverage[row * size + column] = covered * inv_samples
+
+    return coverage
+
+
+def sample_bilinear(grid: list[float], size: int, x: float, y: float) -> float:
+    """Bilinear lookup into a size x size float grid with zero outside."""
+    x0 = math.floor(x)
+    y0 = math.floor(y)
+    fx = x - x0
+    fy = y - y0
+
+    def at(ix: int, iy: int) -> float:
+        if 0 <= ix < size and 0 <= iy < size:
+            return grid[iy * size + ix]
+        return 0.0
+
+    top = at(x0, y0) * (1.0 - fx) + at(x0 + 1, y0) * fx
+    bottom = at(x0, y0 + 1) * (1.0 - fx) + at(x0 + 1, y0 + 1) * fx
+    return top * (1.0 - fy) + bottom * fy
+
+
+def gaussian_blur(grid: list[float], size: int, sigma: float) -> list[float]:
+    """Separable 2D Gaussian blur."""
+    if sigma <= 0.0:
+        return list(grid)
+    radius = max(1, int(math.ceil(sigma * 3.0)))
+    kernel = [math.exp(-(i * i) / (2.0 * sigma * sigma)) for i in range(-radius, radius + 1)]
+    norm = 1.0 / sum(kernel)
+    kernel = [w * norm for w in kernel]
+
+    temp = [0.0] * (size * size)
+    for y in range(size):
+        row_base = y * size
+        for x in range(size):
+            acc = 0.0
+            for k_idx, weight in enumerate(kernel):
+                sx = x + k_idx - radius
+                if 0 <= sx < size:
+                    acc += grid[row_base + sx] * weight
+            temp[row_base + x] = acc
+
+    out = [0.0] * (size * size)
+    for y in range(size):
+        row_base = y * size
+        for x in range(size):
+            acc = 0.0
+            for k_idx, weight in enumerate(kernel):
+                sy = y + k_idx - radius
+                if 0 <= sy < size:
+                    acc += temp[sy * size + x] * weight
+            out[row_base + x] = acc
+
+    return out
+
+
+def render(size: int) -> bytes:
+    scale = size / DESIGN_SIZE
+    fg_cov = sample_coverage(size)
+
+    # Shift coverage down-right and blur to form the subtle PS Vita Quick Menu drop shadow.
+    dx = SHADOW_OFFSET_X * scale
+    dy = SHADOW_OFFSET_Y * scale
+    shifted = [0.0] * (size * size)
+    for y in range(size):
+        for x in range(size):
+            shifted[y * size + x] = sample_bilinear(fg_cov, size, x - dx, y - dy)
+    shadow_cov = gaussian_blur(shifted, size, SHADOW_SIGMA * scale)
+
+    top_y = (CENTER_Y - OUTER_HALF_HEIGHT) * scale
+    span_y = max(1.0, (OUTER_HALF_HEIGHT * 2.0) * scale)
+
+    pixels = bytearray(size * size * 4)
+    for y in range(size):
+        # Gentle top-to-bottom frosted white highlight (255 -> 246).
+        t = min(1.0, max(0.0, (y - top_y) / span_y))
+        fg_rgb = 255.0 - 9.0 * t
+        row_base = y * size
+        for x in range(size):
+            idx = row_base + x
+            a_fg = fg_cov[idx] * BODY_ALPHA
+            a_sh = shadow_cov[idx] * SHADOW_ALPHA
+
+            # Porter-Duff "foreground over black shadow" in straight-alpha RGBA.
+            a_out = a_fg + a_sh * (1.0 - a_fg)
+            if a_out <= 1e-6:
                 continue
-            alpha = (255 * covered) // samples
-            base = (row * size + column) * 4
-            pixels[base + 0] = 255
-            pixels[base + 1] = 255
-            pixels[base + 2] = 255
+
+            rgb_out = (fg_rgb * a_fg) / a_out
+            base = idx * 4
+            val = int(round(min(255.0, max(0.0, rgb_out))))
+            alpha = int(round(min(255.0, max(0.0, a_out * 255.0))))
+            pixels[base + 0] = val
+            pixels[base + 1] = val
+            pixels[base + 2] = val
             pixels[base + 3] = alpha
 
     return bytes(pixels)

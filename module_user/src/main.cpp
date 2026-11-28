@@ -36,6 +36,7 @@ this program. If not, see <https://www.gnu.org/licenses/>.
 #include <taihen.h>
 
 extern "C" {
+#include "bt_state.h"
 #include "log.h"
 #include "logfile.h"
 #include "vqmbt.h"
@@ -49,8 +50,8 @@ extern "C" {
 #define SCE_SHELL_WIRED_ETHERNET_LIBRARY 0x3D643CE8u
 #define SCE_SHELL_WIRED_ETHERNET_FUNCTION 0xB7CFFF5Cu
 
-/** Offset inside the power manage root interface that returns the impose root widget. */
-#define POWER_ROOT_IMPOSE_ROOT_OFFSET 0x54
+/** Offset inside the power manage root interface that holds the impose root accessor pointer. */
+#define POWER_ROOT_IMPOSE_ROOT_OFFSET 0x54u
 
 /** Where the resource package lives. */
 #define UI_RESOURCE_DIR "ur0:data/vitaQmBTLite"
@@ -100,11 +101,14 @@ void operator delete(void* ptr, size_t size) noexcept {
 
 namespace {
 
+using GetImposeRootFn = paf::ui::Widget* (*)();
+
 tai_hook_ref_t g_hook_ref[2];
 SceUID g_hook_id[2] = {-1, -1};
 
 paf::Plugin* g_plugin = NULL;
 paf::ui::Widget* g_impose_root = NULL;
+bool g_startup_done = false;
 bool g_block_pending = false;
 uint32_t g_impose_frames = 0;
 
@@ -184,7 +188,9 @@ bool load_ui() {
         return false;
     }
 
-    paf::ui::Widget* (*get_impose_root)() = *reinterpret_cast<paf::ui::Widget* (*)()>(
+    // Slot +0x54 stores a function pointer; dereference as a pointer-to-function-pointer so the
+    // CPU loads the target address from memory instead of jumping into power_root's table data.
+    const GetImposeRootFn get_impose_root = *reinterpret_cast<const GetImposeRootFn*>(
         reinterpret_cast<uintptr_t>(power_root) + POWER_ROOT_IMPOSE_ROOT_OFFSET);
     if (get_impose_root == NULL) {
         MAIN_LOG("power manage root has no impose root accessor");
@@ -242,7 +248,7 @@ void impose_task(void* arg) {
     }
 
     // NOLINTNEXTLINE(cppcoreguidelines-owning-memory) the block owns itself, like PSVshellPlus'
-    vitaqmbt::BtImpose* impose = new vitaqmbt::BtImpose(g_plugin, box);
+    vitaqmbt::BtImpose* impose = new vitaqmbt::BtImpose(g_plugin, g_impose_root, box);
     if (impose->failed()) {
         // Never leak a half-built block; the next menu open retries from scratch.
         MAIN_LOG("block construction failed, dropping it");
@@ -282,12 +288,18 @@ bool paf_system_supports_wired_ethernet_patched() {
  * @return Whatever the rest of the chain returns.
  */
 int sce_avconfig_register_callback_patched(SceUID cbid, int a2) {
-    if (load_ui()) {
-        g_hook_id[1] = taiHookFunctionImport(&g_hook_ref[1], "SceShell", SCE_SHELL_WIRED_ETHERNET_LIBRARY,
-                                             SCE_SHELL_WIRED_ETHERNET_FUNCTION,
-                                             (const void*)paf_system_supports_wired_ethernet_patched);
-        MAIN_LOG("ethernet hook uid=0x%08X", g_hook_id[1]);
+    if (!g_startup_done) {
+        g_startup_done = true;
+        if (load_ui()) {
+            g_hook_id[1] = taiHookFunctionImport(&g_hook_ref[1], "SceShell", SCE_SHELL_WIRED_ETHERNET_LIBRARY,
+                                                 SCE_SHELL_WIRED_ETHERNET_FUNCTION,
+                                                 (const void*)paf_system_supports_wired_ethernet_patched);
+            MAIN_LOG("ethernet hook uid=0x%08X", g_hook_id[1]);
+        }
     }
+
+    // Continue the hook chain before releasing g_hook_id[0] so g_hook_ref[0] is still valid.
+    const int orig_ret = VQMBT_TAI_NEXT(sce_avconfig_register_callback_patched, g_hook_ref[0], cbid, a2);
 
     if (g_hook_id[0] >= 0) {
         int ret = taiHookRelease(g_hook_id[0], g_hook_ref[0]);
@@ -295,7 +307,7 @@ int sce_avconfig_register_callback_patched(SceUID cbid, int a2) {
         g_hook_id[0] = -1;
     }
 
-    return VQMBT_TAI_NEXT(sce_avconfig_register_callback_patched, g_hook_ref[0], cbid, a2);
+    return orig_ret;
 }
 
 }  // namespace
@@ -352,6 +364,13 @@ int module_start(SceSize args, const void* argp) {
 int module_stop(SceSize args, const void* argp) {
     (void)args;
     (void)argp;
+
+    if (g_block_pending) {
+        paf::common::MainThreadCallList::Unregister(impose_task, NULL);
+        g_block_pending = false;
+    }
+
+    bt_state_worker_stop();
 
     if (g_hook_id[0] >= 0) {
         taiHookRelease(g_hook_id[0], g_hook_ref[0]);

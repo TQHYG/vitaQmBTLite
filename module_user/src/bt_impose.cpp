@@ -18,10 +18,17 @@ this program. If not, see <https://www.gnu.org/licenses/>.
  * @file
  * @brief The bluetooth block injected into the PS Vita Quick Menu.
  *
- * Layout and materials follow GrapheneCt/PSVshellPlus, which puts a native block into the same Quick
- * Menu box: rows are `group`s of 728x70, icons are a `plane` with `anchor="1, 4"`, text uses
- * `align="1, 0" adjust="2, 2" anchor="1, 4"`, buttons use `_common_default_style_button`, and the
- * separator is created from the impose plugin.
+ * Layout and materials follow Sony's impose_plugin.xml and GrapheneCt/PSVshellPlus: rows are
+ * `group`s of 728x70, icons are an 80x80 `plane` anchored with `anchor="1, 4" pos="0, 0"`, titles
+ * align at `pos="44, 0"`, buttons use `_common_default_style_button`, and separators come from
+ * `impose_plugin`.
+ *
+ * Placement between the network toggle buttons and the brightness slidebar:
+ *   Sony's Quick Menu puts a trailing separator (`0xB97D057C`, a `plane` of 835x20) at the bottom
+ *   of the network block (`0x950BFA5A`), directly ahead of the brightness group (`0xE792FA65`).
+ *   We therefore reuse that upper separator when present, create our own lower separator after our
+ *   two rows, and queue PAF's deferred `Widget::SetBehind(brightness_group)` in reading order:
+ *   row_devices -> row_actions -> separator -> brightness_group.
  ******************************************************************************/
 
 #include "bt_impose.h"
@@ -46,11 +53,15 @@ const char* const kIdRowDevices = "vqmbt_row_devices";
 
 namespace {
 
-/** System separator plane, as created by PSVshellPlus inside the Quick Menu box. */
+/** System separator plane, as created by PSVshellPlus and Sony's impose_plugin.xml. */
 const uint32_t kSeparatorNameId = 0x7AC075F7U;
 const uint32_t kSeparatorStyleId = 0x26C7781EU;
 const float kSeparatorWidth = 835.0F;
 const float kSeparatorHeight = 20.0F;
+
+/** System brightness row and slidebar ids from Sony's impose_plugin.xml (template 0xABC42164). */
+const uint32_t kBrightnessGroupId = 0xE792FA65U;
+const uint32_t kBrightnessSlidebarId = 0xC3CCAD62U;
 
 /** Resource ids, matching resource/vitaQmBTLite.xml. */
 const char* const kTemplateId = "vqmbt_template";
@@ -62,11 +73,12 @@ const char* const kIdButtonDisconnect = "vqmbt_btn_disconnect";
 const char* const kIdBusy = "vqmbt_busy";
 
 /**
- * How often the block re-reads the kernel state when no event arrived (microseconds).
+ * Safety-net refresh cadence (microseconds) when no kernel event arrived.
  *
- * Kernel events are drained on every frame, so this is only the safety net for a missed event.
+ * Kernel events wake the background worker on the exact frame they arrive, so this timer only
+ * catches missed or deferred state transitions without touching the shell main thread.
  */
-const uint32_t kRefreshIntervalUs = 100 * 1000;
+const uint32_t kRefreshIntervalUs = 250U * 1000U;
 
 /**
  * Log helper that prefixes the layer marker.
@@ -75,14 +87,6 @@ const uint32_t kRefreshIntervalUs = 100 * 1000;
  * @param ... Format arguments.
  */
 #define IMPOSE_LOG(fmt, ...) LOG_INFO("[impose] " fmt, ##__VA_ARGS__)
-
-/**
- * Debug-level variant, compiled out of release builds.
- *
- * @param fmt Format string.
- * @param ... Format arguments.
- */
-#define IMPOSE_DEBUG(fmt, ...) LOG_DEBUG(0, "[impose] " fmt, ##__VA_ARGS__)
 
 /**
  * Compare two NUL terminated wide strings without pulling in libc.
@@ -165,7 +169,18 @@ bool type_contains(paf::ui::Widget* widget, const char* needle) {
 }
 
 /**
- * First slider-like widget in a subtree, in child order (the brightness slidebar).
+ * Whether a direct child of the Quick Menu box is a separator plane.
+ *
+ * In Sony's impose_plugin.xml, content sections in box `0x0EE0C8AF` are `group` widgets while
+ * every top-level `plane` child is a ruled separator line (835x20).
+ *
+ * @param widget Direct child of the Quick Menu box (may be NULL).
+ * @return True when it is a separator plane.
+ */
+bool is_separator_widget(paf::ui::Widget* widget) { return type_contains(widget, "plane"); }
+
+/**
+ * First slider-like widget in a subtree, in child order (fallback when known brightness ids miss).
  *
  * @param parent Subtree to search.
  * @param depth Current recursion depth.
@@ -218,49 +233,48 @@ paf::ui::Widget* top_level_child(paf::ui::Widget* container, paf::ui::Widget* de
 }
 
 /**
- * Move a widget so that it directly precedes `anchor` in its parent's child list.
+ * Find the direct child of `box` representing the brightness slidebar section.
  *
- * `Widget::SetParent(parent, sibling, flag)` is the documented way to reorder a child; the flag is
- * undocumented, so both values are tried and the result is verified by index.
+ * Checks Sony's exact brightness group and slidebar ids first, then falls back to the first
+ * slidebar in child order. Returns NULL on models without a brightness slider (e.g. PS TV).
  *
- * @param parent Container.
- * @param widget Widget to move.
- * @param anchor Sibling to end up in front of.
- * @return True when the widget ended up directly in front of the anchor.
+ * @param box Quick Menu body box.
+ * @return Direct child of `box` to insert before, or NULL.
  */
-bool move_directly_before(paf::ui::Widget* parent, paf::ui::Widget* widget, paf::ui::Widget* anchor) {
-    for (int32_t flag = 0; flag <= 1; flag++) {
-        const int32_t result = widget->SetParent(parent, anchor, flag);
-        const int32_t index = child_index(parent, widget);
-        const int32_t anchor_index = child_index(parent, anchor);
-        IMPOSE_DEBUG("SetParent(flag=%d) returned 0x%08X, index=%d anchor=%d", flag, result, index, anchor_index);
-        if (index >= 0 && anchor_index >= 0 && index == (anchor_index - 1)) {
-            return true;
-        }
+paf::ui::Widget* find_brightness_anchor(paf::ui::Widget* box) {
+    if (box == NULL) {
+        return NULL;
     }
-    return false;
+
+    paf::ui::Widget* target = box->FindChild(paf::IDParam(kBrightnessGroupId));
+    if (target == NULL) {
+        target = box->FindChild(paf::IDParam(kBrightnessSlidebarId));
+    }
+    if (target == NULL) {
+        target = find_first_slider(box, 0);
+    }
+    if (target == NULL) {
+        return NULL;
+    }
+
+    return top_level_child(box, target, 0);
 }
 
 }  // namespace
 
-BtImpose::BtImpose(paf::Plugin* plugin, paf::ui::Widget* box) : plugin_(plugin), box_(box) {
-    if (plugin_ == NULL || box_ == NULL) {
-        IMPOSE_LOG("constructed without a plugin or box");
+BtImpose::BtImpose(paf::Plugin* plugin, paf::ui::Widget* impose_root, paf::ui::Widget* box)
+    : plugin_(plugin), impose_root_(impose_root), box_(box) {
+    if (plugin_ == NULL || impose_root_ == NULL || box_ == NULL) {
+        IMPOSE_LOG("constructed without a plugin, impose root, or box");
         failed_ = true;
         return;
     }
 
-    // The separator is created first so it is stacked in front of our rows: TemplateOpen() appends
-    // the template's groups to the box, so creating it afterwards would leave it at the bottom.
-    add_separator();
+    paf::ui::Widget* anchor = find_brightness_anchor(box_);
+    prepare_upper_separator(anchor);
 
-    // TemplateOpenParam's constructor is not exported by ScePaf; a zeroed instance is equivalent to
-    // "no page event handlers", which is all we need.
-    alignas(8) unsigned char template_param_storage[sizeof(paf::Plugin::TemplateOpenParam)] = {0};
-    const paf::Plugin::TemplateOpenParam& template_param =
-        *reinterpret_cast<const paf::Plugin::TemplateOpenParam*>(template_param_storage);
-
-    int32_t ret = plugin_->TemplateOpen(box_, paf::IDParam(kTemplateId), template_param);
+    paf::Plugin::TemplateOpenParam template_param;
+    const int32_t ret = plugin_->TemplateOpen(box_, paf::IDParam(kTemplateId), template_param);
     IMPOSE_LOG("TemplateOpen returned 0x%08X", ret);
 
     row_devices_ = child(kIdRowDevices);
@@ -274,8 +288,16 @@ BtImpose::BtImpose(paf::Plugin* plugin, paf::ui::Widget* box) : plugin_(plugin),
     if (row_devices_ == NULL || row_actions_ == NULL || button_connect_ == NULL || button_disconnect_ == NULL) {
         IMPOSE_LOG("missing widgets (devices=%p actions=%p connect=%p disconnect=%p)", (void*)row_devices_,
                    (void*)row_actions_, (void*)button_connect_, (void*)button_disconnect_);
+        destroy_separators();
         failed_ = true;
         return;
+    }
+
+    if (anchor != NULL) {
+        separator_ = create_separator();
+        queue_placement_before(anchor);
+    } else {
+        IMPOSE_LOG("no brightness slidebar found, keeping block at the bottom");
     }
 
     // Native buttons use the decide event; that also covers pressing Cross while focused.
@@ -286,21 +308,30 @@ BtImpose::BtImpose(paf::Plugin* plugin, paf::ui::Widget* box) : plugin_(plugin),
     if (title_ != NULL) {
         title_->SetString(paf::wstring(i18n_current(I18N_TITLE)));
     }
-    if (button_connect_ != NULL) {
-        button_connect_->SetString(paf::wstring(i18n_current(I18N_BUTTON_CONNECT_ALL)));
-    }
-    if (button_disconnect_ != NULL) {
-        button_disconnect_->SetString(paf::wstring(i18n_current(I18N_BUTTON_DISCONNECT_ALL)));
-    }
-    if (busy_ != NULL) {
-        busy_->Hide();
+    button_connect_->SetString(paf::wstring(i18n_current(I18N_BUTTON_CONNECT_ALL)));
+    button_disconnect_->SetString(paf::wstring(i18n_current(I18N_BUTTON_DISCONNECT_ALL)));
+
+    // Drop stale kernel events accumulated while the Quick Menu was closed.
+    (void)kvqmbt_read_event(NULL, 0);
+
+    // Lazily start the background worker on first menu open so SceBt calls never block SceShell.
+    worker_active_ = bt_state_worker_start();
+    if (worker_active_) {
+        BtRenderState cached;
+        uint32_t seq = 0;
+        if (bt_state_try_get(&cached, &seq, 0U)) {
+            apply_snapshot(&cached);
+            last_applied_seq_ = seq;
+        }
+        bt_state_request_refresh();
+    } else {
+        IMPOSE_LOG("background worker unavailable, falling back to synchronous queries");
+        refresh_sync();
     }
 
-    place_before_slider();
-
-    IMPOSE_LOG("block created (language %d)", i18n_current_index());
+    last_poll_tick_ = sceKernelGetProcessTimeLow();
+    IMPOSE_LOG("block created (language %d, worker=%d)", i18n_current_index(), (int)worker_active_);
     paf::common::MainThreadCallList::Register(&BtImpose::update, this);
-    refresh();
 }
 
 BtImpose::~BtImpose() {
@@ -315,76 +346,75 @@ paf::ui::Widget* BtImpose::child(const char* name) const {
     return box_->FindChild(paf::IDParam(name));
 }
 
-void BtImpose::add_separator() {
+paf::ui::Widget* BtImpose::create_separator() const {
     paf::Plugin* impose = paf::Plugin::Find("impose_plugin");
     if (impose == NULL) {
         IMPOSE_LOG("impose_plugin not found, no separator");
-        return;
+        return NULL;
     }
 
-    separator_ = impose->CreateWidget(box_, "plane", paf::IDParam(kSeparatorNameId), paf::IDParam(kSeparatorStyleId));
-    if (separator_ == NULL) {
+    paf::ui::Widget* sep =
+        impose->CreateWidget(box_, "plane", paf::IDParam(kSeparatorNameId), paf::IDParam(kSeparatorStyleId));
+    if (sep == NULL) {
         IMPOSE_LOG("separator creation failed");
-        return;
+        return NULL;
     }
 
-    separator_->SetSize(paf::math::v4(kSeparatorWidth, kSeparatorHeight, 0.0F, 0.0F));
-    IMPOSE_LOG("separator created (box child #%d)", child_index(box_, separator_));
+    sep->SetSize(paf::math::v4(kSeparatorWidth, kSeparatorHeight, 0.0F, 0.0F));
+    return sep;
 }
 
-void BtImpose::place_before_slider() {
-    if (box_ == NULL) {
-        return;
-    }
-
-    paf::ui::Widget* slider = find_first_slider(box_, 0);
-    if (slider == NULL) {
-        // No slidebar in the box: keep the natural order (separator, then our rows) at the bottom.
-        IMPOSE_LOG("no slidebar in the quick menu box, leaving the block at the bottom");
-        return;
-    }
-
-    paf::ui::Widget* anchor = top_level_child(box_, slider, 0);
-    if (anchor == NULL) {
-        IMPOSE_LOG("slidebar %p is not inside the box, leaving the block at the bottom", (void*)slider);
-        return;
-    }
-
-    IMPOSE_LOG("brightness slidebar is box child #%d, block starts at #%d", child_index(box_, anchor),
-               child_index(box_, row_devices_));
-
-    // Reading order: each widget lands directly in front of the slidebar group, so the ones already
-    // moved stay in front of it. Result: separator, devices row, actions row, then the slidebar.
-    bool placed = true;
-    if (separator_ != NULL) {
-        placed = move_directly_before(box_, separator_, anchor);
-    }
-    if (placed) {
-        placed = move_directly_before(box_, row_devices_, anchor);
-    }
-    if (placed) {
-        placed = move_directly_before(box_, row_actions_, anchor);
-    }
-    if (!placed) {
-        IMPOSE_LOG("could not move the block in front of the slidebar, leaving it where it is");
-        return;
-    }
-
-    IMPOSE_LOG("block placed in front of the slidebar (devices #%d, actions #%d, separator #%d, slidebar #%d)",
-               child_index(box_, row_devices_), child_index(box_, row_actions_), child_index(box_, separator_),
-               child_index(box_, anchor));
-
-#ifndef NDEBUG
-    // The child order decides where the block shows up, so keep it in the log for field reports.
-    const int32_t children = box_->GetChildrenNum();
-    for (int32_t index = 0; index < children; index++) {
-        paf::ui::Widget* entry = box_->GetChild(index);
-        if (entry == NULL) {
-            continue;
+void BtImpose::prepare_upper_separator(paf::ui::Widget* anchor) {
+    // When inserting ahead of the brightness row, the network block above it already ends with its
+    // own trailing separator (0xB97D057C), so only add an upper separator if that slot lacks one.
+    // When appending at the bottom (no brightness row, e.g. PS TV), the last system row has no
+    // trailing separator, so create one before opening our template.
+    if (anchor != NULL) {
+        const int32_t anchor_idx = child_index(box_, anchor);
+        paf::ui::Widget* prev = (anchor_idx > 0) ? box_->GetChild(anchor_idx - 1) : NULL;
+        if (anchor_idx > 0 && !is_separator_widget(prev)) {
+            top_separator_ = create_separator();
         }
-        IMPOSE_LOG("  box child #%02d id=0x%08X type=%s", index, entry->GetName().GetIDHash(), entry->GetTypeName());
+        return;
     }
-#endif  // NDEBUG
+
+    const int32_t count = box_->GetChildrenNum();
+    paf::ui::Widget* last = (count > 0) ? box_->GetChild(count - 1) : NULL;
+    if (count > 0 && !is_separator_widget(last)) {
+        separator_ = create_separator();
+    }
+}
+
+void BtImpose::destroy_separators() {
+    if (top_separator_ != NULL) {
+        top_separator_->DestroyWidget();
+        top_separator_ = NULL;
+    }
+    if (separator_ != NULL) {
+        separator_->DestroyWidget();
+        separator_ = NULL;
+    }
+}
+
+void BtImpose::queue_placement_before(paf::ui::Widget* anchor) {
+    if (box_ == NULL || anchor == NULL) {
+        return;
+    }
+
+    // Widget::SetBehind(anchor) queues a deferred RestructInfo processed in FIFO order by
+    // Widget::UpdateRestruct() on this same frame, inserting each widget immediately before
+    // `anchor` in box_->m_children and marking box_'s vertical layouter dirty.
+    // Order: [optional top_separator_] -> row_devices_ -> row_actions_ -> separator_ -> anchor.
+    int32_t ret_top = 0;
+    if (top_separator_ != NULL) {
+        ret_top = top_separator_->SetBehind(anchor);
+    }
+    const int32_t ret_dev = row_devices_->SetBehind(anchor);
+    const int32_t ret_act = row_actions_->SetBehind(anchor);
+    const int32_t ret_sep = (separator_ != NULL) ? separator_->SetBehind(anchor) : 0;
+
+    IMPOSE_LOG("queued placement before brightness #%d (top=0x%08X dev=0x%08X act=0x%08X sep=0x%08X)",
+               child_index(box_, anchor), ret_top, ret_dev, ret_act, ret_sep);
 }
 
 void BtImpose::set_button_enabled(paf::ui::Widget* button, bool enabled) {
@@ -394,32 +424,22 @@ void BtImpose::set_button_enabled(paf::ui::Widget* button, bool enabled) {
 
     paf::ui::ButtonBase* native = reinterpret_cast<paf::ui::ButtonBase*>(button);
     if (enabled) {
-        native->Enable(true);  // Restores the system material and focus behaviour.
+        native->Enable(true);  // Immediate state transition with native system chrome.
     } else {
         native->Disable(true);
     }
 }
 
-void BtImpose::refresh() {
-    if (failed_ || box_ == NULL) {
+void BtImpose::apply_snapshot(const BtRenderState* state) {
+    if (failed_ || box_ == NULL || state == NULL) {
         return;
     }
 
-    BtRenderState state;
-    if (!bt_state_query(&state)) {
-        // Kernel module missing or unusable: show the bluetooth-off text and lock both actions.
-        state.ui.bluetooth_on = false;
-        state.ui.connected_count = 0;
-        state.ui.paired_count = 0;
-        state.ui.queue_kind = UI_QUEUE_NONE;
-        state.ui.first_connected_name = NULL;
-    }
-
     UiViewModel view_model;
-    ui_compute(&state.ui, &view_model);
+    ui_compute(&state->ui, &view_model);
 
     // Only touch a widget when what it shows actually changed: every SetString()/Enable()/Disable()
-    // costs a re-layout in the Quick Menu, which is what made the previous build stutter.
+    // triggers a PAF re-layout.
     wchar_t buffer[kLabelBufferSize];
     if (status_ != NULL && ui_render_status(&view_model, i18n_current_index(), buffer, kLabelBufferSize) >= 0) {
         if (!applied_valid_ || !wstr_equal(applied_status_, buffer)) {
@@ -439,16 +459,30 @@ void BtImpose::refresh() {
         applied_disconnect_ = view_model.disconnect_enabled;
     }
 
-    if (busy_ != NULL && (!applied_valid_ || applied_busy_ != view_model.busy)) {
-        if (view_model.busy) {
-            busy_->Show();
-        } else {
-            busy_->Hide();
+    if (busy_ != NULL) {
+        paf::ui::BusyIndicator* spinner = reinterpret_cast<paf::ui::BusyIndicator*>(busy_);
+        if (view_model.busy && (!applied_valid_ || !applied_busy_)) {
+            spinner->Start();
+            applied_busy_ = true;
+        } else if (!view_model.busy && applied_valid_ && applied_busy_) {
+            spinner->Stop();
+            applied_busy_ = false;
+        } else if (!applied_valid_) {
+            applied_busy_ = false;
         }
-        applied_busy_ = view_model.busy;
     }
 
     applied_valid_ = true;
+}
+
+void BtImpose::refresh_sync() {
+    BtRenderState state;
+    if (!bt_state_query(&state)) {
+        sceClibMemset(&state, 0, sizeof(state));
+        state.ui.bluetooth_on = false;
+        state.ui.queue_kind = UI_QUEUE_NONE;
+    }
+    apply_snapshot(&state);
 }
 
 void BtImpose::on_button(int32_t type, paf::ui::Handler* self, paf::ui::Event* event, void* userdata) {
@@ -462,20 +496,34 @@ void BtImpose::on_button(int32_t type, paf::ui::Handler* self, paf::ui::Event* e
     }
 
     const uint32_t id = widget->GetName().GetIDHash();
-    int ret = VQMBT_ERROR_INVALID_ARGUMENT;
+    VqmbtQueueMode mode = VQMBT_QUEUE_MODE_CONNECT;
     if (id == paf::IDParam(kIdButtonConnect).GetIDHash()) {
-        ret = kvqmbt_queue_start(VQMBT_QUEUE_MODE_CONNECT);
-        IMPOSE_LOG("connect-all requested, kvqmbt_queue_start returned 0x%08X", ret);
+        mode = VQMBT_QUEUE_MODE_CONNECT;
+        IMPOSE_LOG("connect-all clicked");
     } else if (id == paf::IDParam(kIdButtonDisconnect).GetIDHash()) {
-        ret = kvqmbt_queue_start(VQMBT_QUEUE_MODE_DISCONNECT);
-        IMPOSE_LOG("disconnect-all requested, kvqmbt_queue_start returned 0x%08X", ret);
+        mode = VQMBT_QUEUE_MODE_DISCONNECT;
+        IMPOSE_LOG("disconnect-all clicked");
     } else {
         return;
     }
 
-    // Reflect the new state immediately instead of waiting for the next refresh tick.
-    obj->dirty_ = true;
-    obj->refresh();
+    // Update the UI optimistically on this very frame (zero kernel syscalls on the UI thread),
+    // then hand the queue start to the background worker. If the kernel rejects or immediately
+    // finishes the run, the worker's post-action snapshot supersedes this state on the next frame.
+    BtRenderState optimistic;
+    sceClibMemset(&optimistic, 0, sizeof(optimistic));
+    optimistic.ui.bluetooth_on = true;
+    optimistic.ui.queue_kind = (mode == VQMBT_QUEUE_MODE_DISCONNECT) ? UI_QUEUE_DISCONNECT : UI_QUEUE_CONNECT;
+    obj->apply_snapshot(&optimistic);
+
+    if (obj->worker_active_) {
+        obj->min_action_gen_ = bt_state_request_action(mode);
+        obj->last_applied_seq_ = 0U;
+    } else {
+        const int ret = kvqmbt_queue_start(mode);
+        IMPOSE_LOG("kvqmbt_queue_start(mode=%d) returned 0x%08X", (int)mode, ret);
+        obj->refresh_sync();
+    }
 }
 
 void BtImpose::update(void* arg) {
@@ -485,40 +533,63 @@ void BtImpose::update(void* arg) {
     }
 
     // The Quick Menu was closed: our widgets are gone with it, so let go of everything.
-    paf::Plugin* power_manage = paf::Plugin::Find("power_manage_plugin");
-    void* power_root = (power_manage != NULL) ? power_manage->GetInterface(1) : NULL;
-    if (power_root == NULL) {
+    if (self->impose_root_ == NULL || self->impose_root_->FindChild(paf::IDParam(kQuickMenuBoxId)) == NULL) {
         // NOLINTNEXTLINE(cppcoreguidelines-owning-memory) the block owns itself, like PSVshellPlus'
         delete self;
         return;
     }
 
-    paf::ui::Widget* (*get_impose_root)() =
-        *reinterpret_cast<paf::ui::Widget* (*)()>(reinterpret_cast<uintptr_t>(power_root) + 0x54);
-    paf::ui::Widget* impose_root = (get_impose_root != NULL) ? get_impose_root() : NULL;
-    if (impose_root == NULL || impose_root->FindChild(paf::IDParam(kQuickMenuBoxId)) == NULL) {
-        // NOLINTNEXTLINE(cppcoreguidelines-owning-memory) the block owns itself, like PSVshellPlus'
-        delete self;
-        return;
+#ifndef NDEBUG
+    // Log the settled child order once after PAF's UpdateRestruct() has applied SetBehind().
+    if (!self->logged_layout_ && self->box_ != NULL) {
+        self->logged_layout_ = true;
+        const int32_t children = self->box_->GetChildrenNum();
+        IMPOSE_LOG("settled quick menu box (%d children):", children);
+        for (int32_t index = 0; index < children; index++) {
+            paf::ui::Widget* entry = self->box_->GetChild(index);
+            if (entry == NULL) {
+                continue;
+            }
+            IMPOSE_LOG("  box child #%02d id=0x%08X type=%s", index, entry->GetName().GetIDHash(), entry->GetTypeName());
+        }
     }
+#endif  // NDEBUG
 
-    // The kernel queues an event for every bluetooth state change, so draining it reacts within one
-    // frame instead of at the next poll. The poll itself is the safety net for a missed event.
+    // Drain the lock-free kernel event ring buffer on every frame so BT toggles, connections,
+    // disconnections, and queue completion wake the background worker immediately.
+    bool event_seen = false;
     VqmbtEvent event;
     for (int drained = 0; drained < 32; drained++) {
-        if (kvqmbt_read_event(&event, 1) != 1) {
-            break;
+        const int ret = kvqmbt_read_event(&event, 1);
+        if (ret == 1) {
+            event_seen = true;
+            continue;
         }
-        self->dirty_ = true;
+        if (ret == VQMBT_ERROR_CB_OVERFLOW) {
+            event_seen = true;
+        }
+        break;
     }
 
     const uint32_t now = sceKernelGetProcessTimeLow();
-    if (!self->dirty_ && self->last_refresh_tick_ != 0 && (now - self->last_refresh_tick_) < kRefreshIntervalUs) {
-        return;
+    const bool poll_due = (self->last_poll_tick_ == 0U || (now - self->last_poll_tick_) >= kRefreshIntervalUs);
+
+    if (self->worker_active_) {
+        if (event_seen || poll_due) {
+            self->last_poll_tick_ = now;
+            bt_state_request_refresh();
+        }
+
+        BtRenderState latest;
+        uint32_t seq = 0;
+        if (bt_state_try_get(&latest, &seq, self->min_action_gen_) && seq != self->last_applied_seq_) {
+            self->last_applied_seq_ = seq;
+            self->apply_snapshot(&latest);
+        }
+    } else if (event_seen || poll_due) {
+        self->last_poll_tick_ = now;
+        self->refresh_sync();
     }
-    self->last_refresh_tick_ = now;
-    self->dirty_ = false;
-    self->refresh();
 }
 
 }  // namespace vitaqmbt
