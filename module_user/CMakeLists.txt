@@ -21,6 +21,10 @@ add_executable("${MODULE_NAME}"
 target_compile_definitions("${MODULE_NAME}" PRIVATE
   ENABLE_VITASDK_BUILD_ASSERT
   VQMBT_TARGET_VITA
+
+  # The kernel module registers itself under the top-level key of module_kernel/exports.yml, which is
+  # ${PROJECT_NAME}. Hand the same name over so the two can never drift apart again.
+  VQMBT_KERNEL_MODULE_NAME="${PROJECT_NAME}"
 )
 common_compile_definitions("${MODULE_NAME}")
 common_include_directories("${MODULE_NAME}")

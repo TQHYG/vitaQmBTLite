@@ -27,11 +27,19 @@ this program. If not, see <https://www.gnu.org/licenses/>.
 
 #include <paf.h>
 #include <stdint.h>
+#include <wchar.h>
 
 namespace vitaqmbt {
 
 /** Quick Menu body box. Everything in the menu is stacked inside it. */
 extern const uint32_t kQuickMenuBoxId;
+
+/**
+ * Resource id of the block's first row (`vqmbt_row_devices`).
+ *
+ * Exposed so the injection task can tell whether the block is already in the box.
+ */
+extern const char* const kIdRowDevices;
 
 class BtImpose {
    public:
@@ -51,6 +59,13 @@ class BtImpose {
     BtImpose& operator=(BtImpose&&) = delete;
 
     /**
+     * Whether construction failed (missing plugin/box/widgets). The caller then deletes the object.
+     *
+     * @return True when the block is unusable.
+     */
+    bool failed() const { return failed_; }
+
+    /**
      * Main thread update: refresh the labels and drop the object once the menu is gone.
      *
      * @param arg The BtImpose instance.
@@ -67,6 +82,9 @@ class BtImpose {
      */
     static void on_button(int32_t type, paf::ui::Handler* self, paf::ui::Event* event, void* userdata);
 
+    /** Render buffer size, in wchar_t. */
+    static const int kLabelBufferSize = 128;
+
    private:
     void refresh();
 
@@ -79,9 +97,20 @@ class BtImpose {
     paf::ui::Widget* child(const char* name) const;
 
     /**
-     * Add the native separator line below the block.
+     * Create the native separator line and keep it in front of the block.
+     *
+     * Called before the template is opened, so the separator ends up above our rows and can be
+     * moved together with them.
      */
     void add_separator();
+
+    /**
+     * Move the separator and the two rows in front of the brightness slidebar.
+     *
+     * The Quick Menu stacks its rows in child order, so this is what puts the block between the
+     * network toggles and the sliders instead of at the very bottom.
+     */
+    void place_before_slider();
 
     /**
      * Enable or disable a button, logging the first failure only.
@@ -100,7 +129,18 @@ class BtImpose {
     paf::ui::Widget* button_connect_ = NULL;
     paf::ui::Widget* button_disconnect_ = NULL;
     paf::ui::Widget* busy_ = NULL;
+    paf::ui::Widget* separator_ = NULL;
+
+    // Last state pushed into the widgets. PAF re-lays out a text or a button on every SetString()/
+    // Enable()/Disable(), which is what makes the Quick Menu stutter, so only changes are applied.
+    wchar_t applied_status_[kLabelBufferSize] = {0};
+    bool applied_connect_ = false;
+    bool applied_disconnect_ = false;
+    bool applied_busy_ = false;
+    bool applied_valid_ = false;
+
     uint32_t last_refresh_tick_ = 0;
+    bool dirty_ = true;
     bool failed_ = false;
 };
 

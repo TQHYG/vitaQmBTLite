@@ -7,6 +7,46 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.0.1] - 2026-11-28
+
+3.0.0 never showed the block: the user plugin bailed out at boot because it looked for a kernel module
+name nothing registers. That is fixed, together with the four problems that would have kept the block
+from looking right once it did load.
+
+### Fixed
+
+- **Kernel module lookup**: `module_start()` searched for `vitaQmBTLiteKernel`, but
+  `module_kernel/exports.yml.in` registers the module as `@PROJECT_NAME@` (`vitaQmBTLite`), so the check
+  always failed and the plugin returned `SCE_KERNEL_START_NO_RESIDENT`. The name is now handed down by
+  CMake (`VQMBT_KERNEL_MODULE_NAME="${PROJECT_NAME}"`), which is the same variable the exports file is
+  generated from, so the two cannot drift apart again. The return value of
+  `_vshKernelSearchModuleByName()` is logged either way.
+- **Block injection**: `impose_task` used to `Unregister()` itself (and clear `g_block_pending`) before
+  it had even looked for the Quick Menu box, so a box that was not there yet meant "never try again".
+  It now stays queued and retries on the next frame, gives up after 120 frames, refuses to inject a
+  second block when one is already in the box, and deletes a half-built `BtImpose` instead of leaking
+  it.
+- **Button labels**: `I18N_BUTTON_CONNECT_ALL` and `I18N_BUTTON_DISCONNECT_ALL` were defined but never
+  applied, so both buttons were created without text.
+- **Separator order**: the separator is created before `TemplateOpen()`, so it ends up above the block
+  instead of below it.
+- **Placement**: the separator and both rows are moved in front of the brightness slidebar with PAF's
+  own `Widget::SetParent()`, so the block sits between the network toggles and the sliders instead of at
+  the bottom of the Quick Menu. The resulting child order is logged for field reports.
+- **Layout**: the icon plane got the `align="1, 0"` it was missing (a texture-driven plane without it
+  hangs off the row's left edge), the status text is bounded so a long device name can no longer run
+  into the title, and the empty `label=""` attributes are gone.
+- **Refresh latency**: the kernel's event ring is drained on every frame and a widget is only touched
+  when what it shows actually changed, so the status line and the button states follow within a frame
+  while the Quick Menu no longer re-lays out on every tick.
+
+### Changed
+
+- The bluetooth glyph was redrawn with flat stroke ends and mitered vertices (the previous one used
+  round caps), at 48x48 -- the size the row draws it, because the plane uses `scale_mode="1"`
+  (`SCALE_SURFACE`) and therefore ignores the layout size.
+- `module_user/resource/vitaQmBTLite.rco` was regenerated.
+
 ## [3.0.0] - 2026-08-28
 
 Rebuilt the user module's UI layer from scratch following GrapheneCt's PSVshellPlus, and added the

@@ -2,70 +2,185 @@
 """Render the Bluetooth glyph used by the Quick Menu block.
 
 Drawn as white line art on a transparent background, matching the material of the built-in Quick Menu
-icons (thin strokes, no background tile). Pure standard library, no Pillow.
+icons: flat (butt) stroke ends, sharp mitered vertices, no background tile, anti-aliased coverage.
+Pure standard library, no Pillow.
+
+The proportions follow the system's own Bluetooth glyph: the two arrow vertices sit a quarter of the
+glyph height either side of the stem, which puts the arms at exactly 45 degrees and the crossing in
+the middle.
+
+The plane that draws this texture uses `scale_mode_x/y="1"` (SCALE_SURFACE), so the texture is drawn
+at its own pixel size -- the default output size is therefore the size the row wants.
 
 Usage: make_bt_icon.py <output png> [size]
 """
 
 from __future__ import annotations
 
+import math
 import struct
 import sys
 import zlib
 
-SIZE = 96
-STROKE = 8.0  # Line thickness in pixels (at 96x96).
+SIZE = 48
+
+# Glyph geometry, in a 96x96 design space (scaled to the requested size).
+DESIGN_SIZE = 96.0
+GLYPH_TOP = 8.0
+GLYPH_BOTTOM = 88.0
+STEM_X = 48.0
+
+# Both ratios were measured off the console's own Bluetooth glyph: the arms sit 0.22 of the glyph
+# height either side of the stem (45 degrees, crossing in the glyph centre) and the stroke is about
+# 0.085 of the height, which leaves the two arrowheads a readable opening.
+HEIGHT = GLYPH_BOTTOM - GLYPH_TOP
+ARM = HEIGHT * 0.22
+STROKE = HEIGHT * 0.085
+
+# Sub-samples per pixel and axis, for anti-aliasing.
+SUPERSAMPLE = 8
 
 
-def line(points: list[tuple[float, float]], a: tuple[float, float], b: tuple[float, float], steps: int = 384) -> None:
-    for step in range(steps + 1):
-        t = step / steps
-        points.append((a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t))
+def polylines() -> list[list[tuple[float, float]]]:
+    """The three strokes of the rune: stem, upper arrow, lower arrow."""
+    vertex_high = (STEM_X + ARM, GLYPH_TOP + ARM)
+    vertex_low = (STEM_X + ARM, GLYPH_BOTTOM - ARM)
+    end_low = (STEM_X - ARM, GLYPH_BOTTOM - ARM)
+    end_high = (STEM_X - ARM, GLYPH_TOP + ARM)
+    return [
+        [(STEM_X, GLYPH_TOP), vertex_high, end_low],
+        [(STEM_X, GLYPH_BOTTOM), vertex_low, end_high],
+        [(STEM_X, GLYPH_TOP), (STEM_X, GLYPH_BOTTOM)],
+    ]
 
 
-def glyph(size: int) -> list[tuple[float, float]]:
-    """Bluetooth bind rune: a vertical stem crossed by two diagonals."""
-    scale = size / 96.0
 
-    def s(value: float) -> float:
-        return value * scale
+def unit(dx: float, dy: float) -> tuple[float, float]:
+    length = math.hypot(dx, dy)
+    if length < 1e-9:
+        return (0.0, 0.0)
+    return (dx / length, dy / length)
 
-    points: list[tuple[float, float]] = []
-    # Stem.
-    line(points, (s(48), s(10)), (s(48), s(86)))
-    # Upper half: top -> right vertex -> down-left across the stem.
-    line(points, (s(48), s(10)), (s(74), s(31)))
-    line(points, (s(74), s(31)), (s(22), s(65)))
-    # Lower half: bottom -> right vertex -> up-left across the stem.
-    line(points, (s(48), s(86)), (s(74), s(65)))
-    line(points, (s(74), s(65)), (s(22), s(31)))
-    return points
+
+def outer_corner(
+    vertex: tuple[float, float],
+    direction: tuple[float, float],
+    outward: tuple[float, float],
+    half: float,
+) -> tuple[float, float]:
+    """Corner of the stroke on the outside of a joint."""
+    ex, ey = direction
+    for nx, ny in ((ey, -ex), (-ey, ex)):
+        if nx * outward[0] + ny * outward[1] > 0.0:
+            break
+    return (vertex[0] + nx * half, vertex[1] + ny * half)
+
+
+def miter_polygon(
+    previous: tuple[float, float],
+    vertex: tuple[float, float],
+    following: tuple[float, float],
+    half: float,
+) -> tuple[tuple[float, float], ...] | None:
+    """Wedge that turns two butt-ended strokes into a sharp mitered vertex.
+
+    The polygon starts at the vertex itself so no sliver is left uncovered between the two stroke
+    end faces and the tip.
+    """
+    ax, ay = unit(previous[0] - vertex[0], previous[1] - vertex[1])
+    bx, by = unit(following[0] - vertex[0], following[1] - vertex[1])
+    ux, uy = unit(ax + bx, ay + by)
+    if ux == 0.0 and uy == 0.0:
+        return None
+
+    outward = (-ux, -uy)
+    sin_half = math.sqrt(max(0.0, (1.0 - (ax * bx + ay * by)) / 2.0))
+    if sin_half < 1e-6:
+        return None
+
+    tip = (vertex[0] + outward[0] * half / sin_half, vertex[1] + outward[1] * half / sin_half)
+    return (
+        vertex,
+        outer_corner(vertex, (ax, ay), outward, half),
+        tip,
+        outer_corner(vertex, (bx, by), outward, half),
+    )
+
+
+def build(size: int) -> tuple[list[tuple], list[tuple]]:
+    """Strokes (as thick segments) and miter wedges, in pixels."""
+    scale = size / DESIGN_SIZE
+    half = STROKE * scale / 2.0
+    segments: list[tuple] = []
+    miters: list[tuple] = []
+
+    for line in polylines():
+        points = [(x * scale, y * scale) for x, y in line]
+        for start, end in zip(points, points[1:]):
+            segments.append((start, end, half))
+        for index in range(1, len(points) - 1):
+            miter = miter_polygon(points[index - 1], points[index], points[index + 1], half)
+            if miter is not None:
+                miters.append(miter)
+
+    return segments, miters
+
+
+def in_segment(point: tuple[float, float], start, end, half: float) -> bool:
+    """Inside a thick segment with butt ends."""
+    ex, ey = end[0] - start[0], end[1] - start[1]
+    length_squared = ex * ex + ey * ey
+    px, py = point[0] - start[0], point[1] - start[1]
+    if length_squared <= 0.0:
+        return px * px + py * py <= half * half
+    t = (px * ex + py * ey) / length_squared
+    if t < 0.0 or t > 1.0:
+        return False
+    dx, dy = px - ex * t, py - ey * t
+    return dx * dx + dy * dy <= half * half
+
+
+def in_polygon(point: tuple[float, float], polygon) -> bool:
+    """Even-odd point in polygon test."""
+    px, py = point
+    inside = False
+    count = len(polygon)
+    for index in range(count):
+        ax, ay = polygon[index]
+        bx, by = polygon[(index + 1) % count]
+        if (ay > py) != (by > py):
+            if px < ax + (py - ay) * (bx - ax) / (by - ay):
+                inside = not inside
+    return inside
 
 
 def render(size: int) -> bytes:
+    segments, miters = build(size)
     pixels = bytearray(size * size * 4)
-    points = glyph(size)
-    half = STROKE * size / 96.0 / 2.0
-    radius = int(half) + 1
+    step = 1.0 / SUPERSAMPLE
+    offset = step / 2.0
+    samples = SUPERSAMPLE * SUPERSAMPLE
 
-    for px, py in points:
-        cx = int(round(px))
-        cy = int(round(py))
-        for dy in range(-radius, radius + 1):
-            for dx in range(-radius, radius + 1):
-                x, y = cx + dx, cy + dy
-                if x < 0 or y < 0 or x >= size or y >= size:
-                    continue
-                dist = ((x + 0.5 - px) ** 2 + (y + 0.5 - py) ** 2) ** 0.5
-                if dist > half:
-                    continue
-                alpha = 255.0 if dist < half - 1.0 else 255.0 * (half - dist)
-                offset = (y * size + x) * 4
-                if alpha > pixels[offset + 3]:
-                    pixels[offset + 0] = 255
-                    pixels[offset + 1] = 255
-                    pixels[offset + 2] = 255
-                    pixels[offset + 3] = int(alpha)
+    for row in range(size):
+        for column in range(size):
+            covered = 0
+            for sy in range(SUPERSAMPLE):
+                y = row + offset + sy * step
+                for sx in range(SUPERSAMPLE):
+                    x = column + offset + sx * step
+                    point = (x, y)
+                    if any(in_segment(point, *segment) for segment in segments) or any(
+                        in_polygon(point, miter) for miter in miters
+                    ):
+                        covered += 1
+            if covered == 0:
+                continue
+            alpha = (255 * covered) // samples
+            base = (row * size + column) * 4
+            pixels[base + 0] = 255
+            pixels[base + 1] = 255
+            pixels[base + 2] = 255
+            pixels[base + 3] = alpha
 
     return bytes(pixels)
 

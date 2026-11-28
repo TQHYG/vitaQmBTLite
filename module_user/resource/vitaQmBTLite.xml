@@ -6,8 +6,10 @@
   psvshell_plugin.xml), which puts a native block into the same Quick Menu box:
 
     - each row is a `group` with layout_hint size="728, 70, 0";
-    - icons are a `plane` carrying a texture with scale_mode_x/y="1", anchored `anchor="1, 4"`
-      (left edge, vertically centred), which is how the built-in rows align theirs;
+    - icons are a `plane` carrying a texture with scale_mode_x/y="1" (SCALE_SURFACE: the plane is
+      drawn at the texture's own size, so texture/bt.png is generated at exactly the size the row
+      wants, 48x48), aligned `align="1, 0"` (left, vertically centred) with `anchor="1, 4"`, which
+      is how the built-in rows align theirs and what keeps the icon inside the group;
     - text uses align="1, 0" / align="2, 0" with adjust="2, 2" anchor="1, 4", so `pos` is relative to
       the row's left/right edge and its vertical centre;
     - buttons use the system style `_common_default_style_button`, which brings the native chrome,
@@ -15,7 +17,9 @@
     - the separator is created at runtime from the impose plugin (see bt_impose.cpp), the way
       PSVshellPlus does it.
 
-  Row 1: icon + title on the left, status text on the right.
+  Row 1: icon + title on the left, status text on the right. The status text is clipped to 452 units
+  so a long device name can never run into the title: the title ends at ~246 and the status box starts
+  at 260 (728 - 16 - 452).
   Row 2: two native buttons on the right, plus a busy indicator while a queue runs.
 
   Widget ids here must match the constants in src/bt_impose.cpp.
@@ -29,15 +33,15 @@
                 <layout_hint size="728, 70, 0"/>
 
                 <plane style="style_icon" texture="texture_bt">
-                    <layout_hint anchor="1, 4" pos="0, 0"/>
+                    <layout_hint align="1, 0" anchor="1, 4" pos="0, 0"/>
                 </plane>
 
-                <text style="style_title" id="vqmbt_title" label="">
+                <text style="style_title" id="vqmbt_title">
                     <layout_hint align="1, 0" adjust="2, 2" anchor="1, 4" pos="56, 0"/>
                 </text>
 
-                <text style="style_status" id="vqmbt_status" label="">
-                    <layout_hint align="2, 0" adjust="2, 2" anchor="2, 4" pos="-16, 0"/>
+                <text style="style_status" id="vqmbt_status">
+                    <layout_hint align="2, 0" adjust="2, 2" anchor="2, 4" pos="-16, 0" size="452, 40"/>
                 </text>
             </group>
 
@@ -48,11 +52,11 @@
                     <layout_hint align="2, 0" size="44, 44" anchor="2, 4" pos="-352, 0"/>
                 </busyindicator>
 
-                <button style="_common_default_style_button" id="vqmbt_btn_connect" label="">
+                <button style="_common_default_style_button" id="vqmbt_btn_connect">
                     <layout_hint align="2, 0" size="150, 48" anchor="2, 4" pos="-192, 0"/>
                 </button>
 
-                <button style="_common_default_style_button" id="vqmbt_btn_disconnect" label="">
+                <button style="_common_default_style_button" id="vqmbt_btn_disconnect">
                     <layout_hint align="2, 0" size="150, 48" anchor="2, 4" pos="-16, 0"/>
                 </button>
             </group>

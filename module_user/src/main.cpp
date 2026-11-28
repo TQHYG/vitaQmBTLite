@@ -56,8 +56,24 @@ extern "C" {
 #define UI_RESOURCE_DIR "ur0:data/vitaQmBTLite"
 #define UI_RESOURCE_PATH "ur0:data/vitaQmBTLite/vitaQmBTLite.rco"
 
-/** Name of the kernel module this plugin needs. */
-#define KERNEL_MODULE_NAME "vitaQmBTLiteKernel"
+/**
+ * Name of the kernel module this plugin needs.
+ *
+ * Passed in by CMake from `${PROJECT_NAME}`, which is what `module_kernel/exports.yml.in` uses as
+ * the top-level key -- and that key is the name `_vshKernelSearchModuleByName()` expects. The
+ * fallback keeps this file compilable on its own.
+ */
+#ifndef VQMBT_KERNEL_MODULE_NAME
+#define VQMBT_KERNEL_MODULE_NAME PROJECT_NAME
+#endif
+
+/**
+ * Frames the quick menu task keeps looking for the box before it gives up.
+ *
+ * The box does not exist on the first frames after the hook fires, so the task stays queued and
+ * retries; the cap only guards against spinning forever if the menu never shows up.
+ */
+#define IMPOSE_RETRY_FRAMES 120
 
 // Linked with -nostdlib: route C++ allocation through PAF's heap.
 void* operator new(size_t size) { return sce_paf_malloc(size); }
@@ -90,6 +106,7 @@ SceUID g_hook_id[2] = {-1, -1};
 paf::Plugin* g_plugin = NULL;
 paf::ui::Widget* g_impose_root = NULL;
 bool g_block_pending = false;
+uint32_t g_impose_frames = 0;
 
 /**
  * Log helper that prefixes the layer marker.
@@ -187,26 +204,58 @@ bool load_ui() {
 /**
  * One-shot main thread task: build the block for the Quick Menu that just opened.
  *
+ * Stays registered until the block exists: the box is not there on the first frames, so returning
+ * early (without Unregister) simply means "try again next frame", exactly like PSVshellPlus'
+ * coreSetImposeTask.
+ *
  * @param arg Unused.
  */
 void impose_task(void* arg) {
     (void)arg;
 
-    g_block_pending = false;
-    paf::common::MainThreadCallList::Unregister(impose_task, NULL);
+    if (++g_impose_frames > IMPOSE_RETRY_FRAMES) {
+        MAIN_LOG("giving up: the quick menu box did not show up within %d frames", IMPOSE_RETRY_FRAMES);
+        g_block_pending = false;
+        paf::common::MainThreadCallList::Unregister(impose_task, NULL);
+        return;
+    }
 
     if (g_plugin == NULL || g_impose_root == NULL) {
         MAIN_LOG("cannot build the block: plugin=%p root=%p", (void*)g_plugin, (void*)g_impose_root);
+        g_block_pending = false;
+        paf::common::MainThreadCallList::Unregister(impose_task, NULL);
         return;
     }
 
     paf::ui::Widget* box = g_impose_root->FindChild(paf::IDParam(vitaqmbt::kQuickMenuBoxId));
     if (box == NULL) {
-        MAIN_LOG("quick menu box not found");
+        // "No Unregister, no clearing g_block_pending": keep the task queued for the next frame.
         return;
     }
 
-    new vitaqmbt::BtImpose(g_plugin, box);
+    // The hook can fire more than once while the menu is open, so never inject a second block.
+    if (box->FindChild(paf::IDParam(vitaqmbt::kIdRowDevices)) != NULL) {
+        MAIN_LOG("block already present in the quick menu box");
+        g_block_pending = false;
+        paf::common::MainThreadCallList::Unregister(impose_task, NULL);
+        return;
+    }
+
+    // NOLINTNEXTLINE(cppcoreguidelines-owning-memory) the block owns itself, like PSVshellPlus'
+    vitaqmbt::BtImpose* impose = new vitaqmbt::BtImpose(g_plugin, box);
+    if (impose->failed()) {
+        // Never leak a half-built block; the next menu open retries from scratch.
+        MAIN_LOG("block construction failed, dropping it");
+        // NOLINTNEXTLINE(cppcoreguidelines-owning-memory) matches the delete in BtImpose::update()
+        delete impose;
+        g_block_pending = false;
+        paf::common::MainThreadCallList::Unregister(impose_task, NULL);
+        return;
+    }
+
+    MAIN_LOG("block injected after %u frames", g_impose_frames);
+    g_block_pending = false;
+    paf::common::MainThreadCallList::Unregister(impose_task, NULL);
 }
 
 /**
@@ -217,6 +266,7 @@ void impose_task(void* arg) {
 bool paf_system_supports_wired_ethernet_patched() {
     if (!g_block_pending && g_impose_root != NULL) {
         g_block_pending = true;
+        g_impose_frames = 0;
         paf::common::MainThreadCallList::Register(impose_task, NULL);
     }
     return VQMBT_TAI_NEXT(paf_system_supports_wired_ethernet_patched, g_hook_ref[1]);
@@ -272,10 +322,13 @@ int module_start(SceSize args, const void* argp) {
     }
 
     int opt[2] = {0, 0};
-    if (_vshKernelSearchModuleByName(KERNEL_MODULE_NAME, opt) <= 0) {
-        MAIN_LOG("%s is not loaded, staying resident-free", KERNEL_MODULE_NAME);
+    const int kernel_module = _vshKernelSearchModuleByName(VQMBT_KERNEL_MODULE_NAME, opt);
+    if (kernel_module <= 0) {
+        MAIN_LOG("_vshKernelSearchModuleByName(\"%s\") returned 0x%08X, staying resident-free", VQMBT_KERNEL_MODULE_NAME,
+                 (unsigned int)kernel_module);
         return SCE_KERNEL_START_NO_RESIDENT;
     }
+    MAIN_LOG("kernel module %s present (uid 0x%08X)", VQMBT_KERNEL_MODULE_NAME, (unsigned int)kernel_module);
 
     g_hook_id[0] =
         taiHookFunctionImport(&g_hook_ref[0], "SceShell", SCE_SHELL_AVCONFIG_LIBRARY, SCE_SHELL_AVCONFIG_FUNCTION,
