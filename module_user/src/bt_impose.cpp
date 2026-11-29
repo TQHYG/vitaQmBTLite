@@ -260,6 +260,25 @@ paf::ui::Widget* find_brightness_anchor(paf::ui::Widget* box) {
     return top_level_child(box, target, 0);
 }
 
+#ifndef NDEBUG
+/**
+ * Dump direct children of the Quick Menu box once PAF's UpdateRestruct() has settled.
+ *
+ * @param box Quick Menu body box.
+ */
+void log_settled_box(paf::ui::Widget* box) {
+    const int32_t children = box->GetChildrenNum();
+    IMPOSE_LOG("settled quick menu box (%d children):", children);
+    for (int32_t index = 0; index < children; index++) {
+        paf::ui::Widget* entry = box->GetChild(index);
+        if (entry == NULL) {
+            continue;
+        }
+        IMPOSE_LOG("  box child #%02d id=0x%08X type=%s", index, entry->GetName().GetIDHash(), entry->GetTypeName());
+    }
+}
+#endif  // NDEBUG
+
 }  // namespace
 
 BtImpose::BtImpose(paf::Plugin* plugin, paf::ui::Widget* impose_root, paf::ui::Widget* box)
@@ -540,17 +559,12 @@ void BtImpose::update(void* arg) {
     }
 
 #ifndef NDEBUG
-    // Log the settled child order once after PAF's UpdateRestruct() has applied SetBehind().
-    if (!self->logged_layout_ && self->box_ != NULL) {
-        self->logged_layout_ = true;
-        const int32_t children = self->box_->GetChildrenNum();
-        IMPOSE_LOG("settled quick menu box (%d children):", children);
-        for (int32_t index = 0; index < children; index++) {
-            paf::ui::Widget* entry = self->box_->GetChild(index);
-            if (entry == NULL) {
-                continue;
-            }
-            IMPOSE_LOG("  box child #%02d id=0x%08X type=%s", index, entry->GetName().GetIDHash(), entry->GetTypeName());
+    // Log the settled child order on the second update frame, after PAF's UpdateRestruct() has
+    // applied the deferred SetBehind() moves queued during construction.
+    if (self->layout_log_frames_ < 2U && self->box_ != NULL) {
+        self->layout_log_frames_++;
+        if (self->layout_log_frames_ == 2U) {
+            log_settled_box(self->box_);
         }
     }
 #endif  // NDEBUG

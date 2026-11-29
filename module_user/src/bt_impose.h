@@ -174,7 +174,7 @@ class BtImpose {
     uint32_t min_action_gen_ = 0;
     bool worker_active_ = false;
 #ifndef NDEBUG
-    bool logged_layout_ = false;
+    uint8_t layout_log_frames_ = 0;
 #endif  // NDEBUG
     bool failed_ = false;
 };

@@ -7,6 +7,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.0.2] - 2026-11-28
+
+Fixes a kernel connect-queue bug uncovered during real-hardware testing where toggling Bluetooth off
+and back on caused the very first "Connect all" attempt to time out immediately and disconnect the
+device.
+
+### Fixed
+
+- **Stale event flag after toggling Bluetooth (`module_kernel/src/connect_queue.c`)**:
+  `attempt_device()` previously called `ksceKernelClearEventFlag(uid_bt_flag, 0xFFFFFFFF)`, which
+  is a no-op on PS Vita because `ksceKernelClearEventFlag` clears bits via bitwise AND
+  (`bits &= pattern`). Now passes `~BT_FLAG_BIT` so stale completion signals are actually cleared
+  before each attempt.
+- **Spurious queue wake-up on Bluetooth disable (`module_kernel/src/connect_queue.c`)**:
+  `cq_abort()` previously raised `cancel_requested`, `uid_bt_flag`, and `uid_tick_flag` even while
+  the queue was idle, spuriously waking `queue_thread` when Bluetooth was turned off and leaving
+  `BT_FLAG_BIT` latched. Now checks `status.state == VQMBT_QUEUE_RUNNING` under the queue mutex
+  before aborting and only signals `uid_bt_flag` (never `uid_tick_flag`).
+- **Queue start/cancel race & mutex initialization (`module_kernel/src/connect_queue.c`)**:
+  creates `vqmbt-cq-mutex` unlocked (`initCount = 0` instead of `1`), resets `cancel_requested`
+  atomically under the mutex in `kvqmbt_queue_start()` instead of overwriting it in `queue_thread`
+  after wake-up, and restores `VQMBT_QUEUE_IDLE` if `ksceKernelSetEventFlag` fails.
+- **Debug layout log timing (`module_user/src/bt_impose.cpp`)**: delays the `#ifndef NDEBUG`
+  `settled quick menu box` child dump to the second update frame so it logs after PAF's
+  `Widget::UpdateRestruct()` finishes reordering.
+
 ## [3.0.1] - 2026-11-28
 
 Fixes the boot hang on SceShell startup, places the Bluetooth block cleanly between the network

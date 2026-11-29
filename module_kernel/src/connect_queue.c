@@ -39,8 +39,8 @@ this program. If not, see <https://www.gnu.org/licenses/>.
 #define THREAD_PRIORITY 0x96  // Higher value = lower priority.
 #define THREAD_STACK_SIZE 0x2000
 
-#define TICK_FLAG_BIT 0x1  // Command/tick flag waking the worker.
-#define BT_FLAG_BIT 0x1    // Bluetooth result flag set by the event callback.
+#define TICK_FLAG_BIT 0x1U  // Command/tick flag waking the worker.
+#define BT_FLAG_BIT 0x1U    // Bluetooth result flag set by the event callback.
 #define WAIT_OR_CLEAR (SCE_EVENT_WAITOR | SCE_EVENT_WAITCLEAR)
 
 #define CONNECT_TIMEOUT_US (15 * 1000 * 1000)  // Per device. Matches Sony's own connect timeout closely enough.
@@ -310,7 +310,9 @@ static void attempt_device(const CqDevice* device) {
     atomic_store(&attempted_mac0, device->mac0);
     atomic_store(&attempted_mac1, device->mac1);
     atomic_store(&attempt_result, CQ_ATTEMPT_NONE);
-    ksceKernelClearEventFlag(uid_bt_flag, 0xFFFFFFFF);
+    // ksceKernelClearEventFlag() masks bits with AND (`bits &= pattern`), so clearing BT_FLAG_BIT
+    // requires passing the inverted bitmask (`~BT_FLAG_BIT`), not `0xFFFFFFFF`.
+    ksceKernelClearEventFlag(uid_bt_flag, ~BT_FLAG_BIT);
 
     CqAttemptResult result = CQ_ATTEMPT_FAILED;
     if (disconnect) {
@@ -349,11 +351,25 @@ static void attempt_device(const CqDevice* device) {
  * Walk the whole candidate list once.
  */
 static void run_queue(void) {
+    if (cancel_requested) {
+        lock();
+        status.state = VQMBT_QUEUE_CANCELLED;
+        VqmbtQueueStatus snapshot = status;
+        unlock();
+        emit(VQMBT_EVENT_QUEUE_DONE, 0, 0, (unsigned int)snapshot.skipped);
+        LOG_INFO("Queue cancelled before starting");
+        return;
+    }
+
     candidate_count = build_candidates();
 
     if (candidate_count == 0) {
         lock();
-        status.state = VQMBT_QUEUE_DONE;
+        if (cancel_requested) {
+            status.state = VQMBT_QUEUE_CANCELLED;
+        } else {
+            status.state = VQMBT_QUEUE_DONE;
+        }
         VqmbtQueueStatus snapshot = status;
         unlock();
         emit(VQMBT_EVENT_QUEUE_DONE, 0, 0, (unsigned int)snapshot.skipped);
@@ -407,7 +423,6 @@ static int queue_thread(SceSize args, void* argp) {
             break;
         }
 
-        cancel_requested = false;
         run_queue();
     }
 
@@ -435,7 +450,8 @@ int cq_start(void) {
         LOG_ERROR("ksceKernelCreateEventFlag(bt) returned error 0x%08X", uid_bt_flag);
         return VQMBT_ERROR_KERNEL_SIDE;
     }
-    uid_mutex = ksceKernelCreateMutex("vqmbt-cq-mutex", 0, 1, NULL);
+    // Initial lock count 0 = created unlocked (1 would create it locked by the calling thread).
+    uid_mutex = ksceKernelCreateMutex("vqmbt-cq-mutex", 0, 0, NULL);
     if (uid_mutex < 0) {
         LOG_ERROR("ksceKernelCreateMutex returned error 0x%08X", uid_mutex);
         return VQMBT_ERROR_KERNEL_SIDE;
@@ -541,9 +557,20 @@ void cq_abort(void) {
         return;
     }
 
-    cancel_requested = true;
+    lock();
+    const bool running = (status.state == VQMBT_QUEUE_RUNNING);
+    if (running) {
+        cancel_requested = true;
+    }
+    unlock();
+
+    if (!running) {
+        return;
+    }
+
+    // Only wake wait_attempt_result(); never set uid_tick_flag here, which would start a new
+    // queue run when the worker is idle.
     ksceKernelSetEventFlag(uid_bt_flag, BT_FLAG_BIT);
-    ksceKernelSetEventFlag(uid_tick_flag, TICK_FLAG_BIT);
 }
 
 /**
@@ -575,9 +602,14 @@ int kvqmbt_queue_start(VqmbtQueueMode mode) {
         return VQMBT_ERROR_BLUETOOTH_OFF;
     }
 
-    queue_mode = mode;
-
     lock();
+    if (status.state == VQMBT_QUEUE_RUNNING) {
+        unlock();
+        LOG_WARN("Queue already running");
+        return VQMBT_ERROR_QUEUE_RUNNING;
+    }
+    queue_mode = mode;
+    cancel_requested = false;
     status.state = VQMBT_QUEUE_RUNNING;
     status.mode = mode;
     status.total = 0;
@@ -589,10 +621,12 @@ int kvqmbt_queue_start(VqmbtQueueMode mode) {
     status.cur_mac1 = 0;
     unlock();
 
-    cancel_requested = false;
     int ret = ksceKernelSetEventFlag(uid_tick_flag, TICK_FLAG_BIT);
     if (ret < 0) {
         LOG_ERROR("ksceKernelSetEventFlag returned error 0x%08X", ret);
+        lock();
+        status.state = VQMBT_QUEUE_IDLE;
+        unlock();
         return VQMBT_ERROR_KERNEL_SIDE;
     }
 
