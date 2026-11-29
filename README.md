@@ -1,30 +1,35 @@
 # vitaQmBTLite
 
-A minimal, standalone Bluetooth quick-control for the PS Vita **Quick Menu**: one native-looking row,
-between the quick setting tiles (airplane mode / Wi-Fi / Bluetooth) and the brightness slidebar, that
-shows what is connected and can reconnect every paired device with a single tap.
+A minimal, standalone Bluetooth quick-control block for the PS Vita **Quick Menu**: a native-looking
+two-row section placed between the network toggle buttons (flight mode / Wi-Fi / Bluetooth) and the
+brightness slidebar, showing live connection status and letting you connect or disconnect all paired
+devices with a single tap.
 
 No [QuickMenuReborn](https://github.com/Ibrahim778/QuickMenuReborn) dependency, no extra plugin
-pages: the row is injected straight into the shell's own Quick Menu box, so scrolling, focus and
-theming behave exactly like the built-in rows. Coexists with QuickMenuPlus and PSVshellPlus.
+pages: the block is injected straight into SceShell's own Quick Menu box, so scrolling, focus and
+theming behave like the built-in rows. Coexists with QuickMenuPlus and PSVshellPlus.
 
 > [!TIP]
-> Hold the **PS Button** to open the Quick Menu. The new "Bluetooth Devices" row sits right above the
-> brightness slider.
+> Hold the **PS Button** to open the Quick Menu. The "Bluetooth devices" block sits right between
+> the network buttons and the brightness slider.
 
 ## Features
 
-- **Connection status at a glance**: `Not connected`, `Not connected (3 paired)`, `Connected: AirPods Pro`,
-  `Connected: AirPods Pro (+1)`.
-- **Connect all**: queues every paired, currently disconnected device. The queue runs on a kernel thread,
-  one device at a time (the Bluetooth stack only accepts one host-initiated connection), and keeps going
-  after you close the Quick Menu and go back to your game.
-- **Native look**: the button uses the system list material; the labels use the system font. Only the
-  small Bluetooth glyph is bundled with the plugin.
-- **Fail-safe**: if anything goes wrong (unsupported firmware, missing resource file, hook refused) the
-  plugin logs it and leaves the Quick Menu untouched.
-- **Localized**: English, Japanese, Simplified Chinese, Traditional Chinese (everything else falls back to
-  English), following the system language.
+- **Native Quick Menu block**:
+  - **Row 1**: system-style Bluetooth icon and "Bluetooth devices" title on the left, live status on
+    the right (`Bluetooth is off`, `Not connected`, `Connected: <name>`, `Connected: <name> (+N)`,
+    `Connecting…`, `Disconnecting…`).
+  - **Row 2**: native **Connect all** and **Disconnect all** buttons plus a native busy spinner.
+- **Responsive & non-blocking**: Bluetooth state queries and queue triggers run off SceShell's UI
+  thread, while kernel events wake the UI immediately so status text and button states stay live
+  without stuttering.
+- **Background kernel queue**: connects or disconnects paired devices serially on a kernel thread
+  (`ksceBtStartConnect` only accepts one host-initiated connection at a time) and keeps running
+  after you close the Quick Menu.
+- **Fail-safe**: if the resource package or kernel module is missing, the plugin logs the reason and
+  leaves SceShell untouched.
+- **Localized**: English, Japanese, Simplified Chinese, and Traditional Chinese (other system
+  languages fall back to English).
 
 ## Install
 
@@ -37,15 +42,17 @@ Upload the three files to your PS Vita:
 
 | File                | Vita Folder                  |
 | ------------------- | ---------------------------- |
-| vitaQmBTLite.skprx  | `ur0:tai/`                   |
-| vitaQmBTLite.suprx  | `ur0:tai/`                   |
-| vitaQmBTLite.rco    | `ur0:data/vitaQmBTLite/`     |
+| `vitaQmBTLite.skprx` | `ur0:tai/`                  |
+| `vitaQmBTLite.suprx` | `ur0:tai/`                  |
+| `vitaQmBTLite.rco`   | `ur0:data/vitaQmBTLite/`    |
 
-(The plugin also accepts the `.rco` in `ur0:tai/`, which is where 2.0.4 and older expected it.)
+> [!NOTE]
+> Make sure the directory `ur0:data/vitaQmBTLite/` exists and always update `vitaQmBTLite.rco`
+> alongside the `.suprx` and `.skprx` files.
 
 Then add this to your taiHEN config file (typically `ur0:tai/config.txt`):
 
-```
+```ini
 *KERNEL
 ur0:tai/vitaQmBTLite.skprx
 
@@ -55,10 +62,11 @@ ur0:tai/vitaQmBTLite.suprx
 
 Then reboot the PS Vita.
 
-<!-- INSTALL-END -->
+> [!TIP]
+> If SceShell fails to start with the plugin enabled, hold **L** during boot to bypass taiHEN
+> plugins and remove the two lines from `ur0:tai/config.txt`.
 
-If SceShell fails to start with the plugin enabled, hold **L** during boot to bypass taiHEN plugins and
-remove the two lines from `config.txt`.
+<!-- INSTALL-END -->
 
 ## Downloads
 
@@ -70,18 +78,7 @@ Every CI run publishes two builds:
 | debug   | writes `ux0:data/vitaQmBTLite.log` (Tsubomi/Cat-A-Log)   |
 
 Use the debug build when reporting a problem; the log records the bootstrap steps, the resource plugin
-load and every queue action.
-
-## Features
-
-- One native-looking block in the Quick Menu, right below the quick setting tiles:
-  - row 1: bluetooth icon + "Bluetooth devices" on the left, live status on the right
-    (`Bluetooth is off`, `Not connected`, `Connected: <name>`, `Connected: <name> (+N)`,
-    `Connecting…`, `Disconnecting…`);
-  - row 2: two native buttons, "Connect all" and "Disconnect all".
-- Both actions run on a kernel thread, one device at a time (`ksceBtStartConnect` only accepts one
-  host-initiated connection at a time), and keep going after the Quick Menu is closed. Buttons are
-  locked while a queue runs and disabled while bluetooth is off.
+load, and every queue action.
 
 ## Build
 
@@ -97,7 +94,7 @@ make lint    # clang-tidy + clang-format
 
 The ScePaf headers and import stubs are generated at build time from
 [GrapheneCt/ScePaf-RE](https://github.com/GrapheneCt/ScePaf-RE) — see
-[`third_party/paf/README.md`](third_party/paf/README.md). The row layout lives in
+[`third_party/paf/README.md`](third_party/paf/README.md). The block layout lives in
 `module_user/resource/vitaQmBTLite.xml`; run `make rco` to regenerate the committed
 `vitaQmBTLite.rco` after editing it.
 

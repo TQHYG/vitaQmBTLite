@@ -9,43 +9,45 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [3.0.1] - 2026-11-28
 
-3.0.0 never showed the block: the user plugin bailed out at boot because it looked for a kernel module
-name nothing registers. That is fixed, together with the four problems that would have kept the block
-from looking right once it did load.
+Fixes the boot hang on SceShell startup, places the Bluetooth block cleanly between the network
+buttons and the brightness slidebar with proper separators, redraws the Bluetooth icon to match
+native Quick Menu assets, and moves Bluetooth queries/actions onto a non-blocking background worker.
 
 ### Fixed
 
-- **Kernel module lookup**: `module_start()` searched for `vitaQmBTLiteKernel`, but
-  `module_kernel/exports.yml.in` registers the module as `@PROJECT_NAME@` (`vitaQmBTLite`), so the check
-  always failed and the plugin returned `SCE_KERNEL_START_NO_RESIDENT`. The name is now handed down by
-  CMake (`VQMBT_KERNEL_MODULE_NAME="${PROJECT_NAME}"`), which is the same variable the exports file is
-  generated from, so the two cannot drift apart again. The return value of
-  `_vshKernelSearchModuleByName()` is logged either way.
-- **Block injection**: `impose_task` used to `Unregister()` itself (and clear `g_block_pending`) before
-  it had even looked for the Quick Menu box, so a box that was not there yet meant "never try again".
-  It now stays queued and retries on the next frame, gives up after 120 frames, refuses to inject a
-  second block when one is already in the box, and deletes a half-built `BtImpose` instead of leaking
-  it.
-- **Button labels**: `I18N_BUTTON_CONNECT_ALL` and `I18N_BUTTON_DISCONNECT_ALL` were defined but never
-  applied, so both buttons were created without text.
-- **Separator order**: the separator is created before `TemplateOpen()`, so it ends up above the block
-  instead of below it.
-- **Placement**: the separator and both rows are moved in front of the brightness slidebar with PAF's
-  own `Widget::SetParent()`, so the block sits between the network toggles and the sliders instead of at
-  the bottom of the Quick Menu. The resulting child order is logged for field reports.
-- **Layout**: the icon plane got the `align="1, 0"` it was missing (a texture-driven plane without it
-  hangs off the row's left edge), the status text is bounded so a long device name can no longer run
-  into the title, and the empty `label=""` attributes are gone.
-- **Refresh latency**: the kernel's event ring is drained on every frame and a widget is only touched
-  when what it shows actually changed, so the status line and the button states follow within a frame
-  while the Quick Menu no longer re-lays out on every tick.
+- **Boot hang on health warning screen**: `load_ui()` and `BtImpose::update()` previously cast
+  `power_root + 0x54` to a function pointer and dereferenced it (a C++ no-op), jumping directly into
+  data memory instead of loading the impose-root accessor pointer. Now dereferences as a
+  pointer-to-function-pointer (`GetImposeRootFn*`), passes `g_impose_root` directly into `BtImpose`,
+  and calls `VQMBT_TAI_NEXT` before releasing the startup hook.
+- **Kernel module lookup**: `module_start()` now searches for `VQMBT_KERNEL_MODULE_NAME`
+  (`vitaQmBTLite`, matching `module_kernel/exports.yml.in`) instead of `vitaQmBTLiteKernel`, so the
+  plugin stays resident.
+- **Block injection & lifecycle**: `impose_task()` stays queued until the Quick Menu box appears
+  (up to 120 frames), refuses duplicate injections, cleans up failed constructions, and stops the
+  worker cleanly on `module_stop()`.
+- **Placement & separators**: uses PAF's deferred `Widget::SetBehind()` against the brightness
+  group (`0xE792FA65`, falling back to `0xC3CCAD62` or the first slidebar), reuses the network
+  block's trailing separator (`0xB97D057C`) above our block, and inserts one separator below our
+  rows ahead of the brightness slider.
+- **Busy indicator animation**: drives `paf::ui::BusyIndicator` with `Start()` / `Stop()` instead
+  of `Show()` / `Hide()` so the native spinner actually animates while connecting/disconnecting.
+- **Button labels & layout**: applies localized labels to both buttons, widens buttons to `200x48`
+  starting disabled (`enable="0"`), aligns the icon (`anchor="1, 4" pos="0, 0"`) and title
+  (`pos="44, 0"`) with system rows, and gives the status text fixed-width right alignment with
+  condensing and ellipsis.
+- **UI responsiveness**: offloads `bt_state_query()` and `kvqmbt_queue_start()` to a lazily-started
+  lock-free background worker (created only on first Quick Menu open, sleeping when closed, zero
+  PAF or file-I/O calls), skips paired-device scans when Bluetooth is off or a queue is running,
+  applies optimistic button feedback immediately on click, and drains the kernel event ring every
+  frame (including overflow notifications).
 
 ### Changed
 
-- The bluetooth glyph was redrawn with flat stroke ends and mitered vertices (the previous one used
-  round caps), at 48x48 -- the size the row draws it, because the plane uses `scale_mode="1"`
-  (`SCALE_SURFACE`) and therefore ignores the layout size.
-- `module_user/resource/vitaQmBTLite.rco` was regenerated.
+- Redrew the Bluetooth icon (`tools/make_bt_icon.py` / `module_user/resource/texture/bt.png`) as an
+  `80x80` frosted-white glyph with exact mitered rune geometry and a soft drop shadow matching Sony's
+  Quick Menu icons and PSVshellPlus's `tex_icon_impose.png`.
+- Regenerated `module_user/resource/vitaQmBTLite.rco`.
 
 ## [3.0.0] - 2026-08-28
 
