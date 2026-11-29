@@ -4,6 +4,10 @@
 name: Release
 run-name: "${{ format('{0} [{1}]', inputs.release_version, github.ref_name) }}"
 
+permissions:
+  actions: read
+  contents: write
+
 
 concurrency:
   cancel-in-progress: true
@@ -62,7 +66,7 @@ jobs:
             exit 1
           fi
           echo "DATE=$(grep -Pom1 '[0-9]{4}-[0-9]{2}-[0-9]{2}' <<< "$top_section")" |tee -a "$GITHUB_OUTPUT"
-          if ! echo "$top_section" |grep -P "(?<=[)$INPUT_VERSION(?=])"; then
+          if ! echo "$top_section" |grep -P "(?<=\[)$INPUT_VERSION(?=\])"; then
             echo "::error::Version mismatch (cl): '$INPUT_VERSION' not in '$top_section'" >&2
             exit 1
           fi
