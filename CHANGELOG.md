@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.0.3] - 2026-11-30
+
+Refines the Quick Menu Bluetooth icon's stroke thickness, proportions, satin-silver base tone, and
+restrained top-edge bevel highlights to match Sony's built-in Quick Menu icons (Brightness, Master
+Volume, and Music) more closely.
+
+### Changed
+
+- **Quick Menu Bluetooth icon (`tools/make_bt_icon.py`, `module_user/resource/texture/bt.png`,
+  `module_user/resource/vitaQmBTLite.rco`)**:
+  - Widened stroke thickness from `3.5 px` to `4.45 px` and adjusted height (`43 px`), arrow slope
+    ratio (`1.24`), and tail reach (`11.5 px`) to match the visual weight of the native Volume and
+    Music icons while keeping the interior cutouts open and crisp.
+  - Lowered the flat bright white body to a satin-silver base matching the native icons (~188
+    composited luminance on the dark Quick Menu background), added subtle SDF-based top-facing bevel
+    highlights and inner-stroke depth, and tightened the drop shadow (`SHADOW_ALPHA = 0.14`).
+  - Regenerated `module_user/resource/texture/bt.png` and `module_user/resource/vitaQmBTLite.rco`.
+
 ## [3.0.2] - 2026-11-28
 
 Fixes a kernel connect-queue bug uncovered during real-hardware testing where toggling Bluetooth off
